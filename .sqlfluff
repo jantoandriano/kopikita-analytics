@@ -1,0 +1,12 @@
+[sqlfluff]
+dialect = postgres
+templater = raw
+max_line_length = 120
+# Column aliases with spaces ("Revenue (IDR)") are deliberate: they are Metabase labels.
+exclude_rules = RF05, RF06, AM04, AM06, ST06, ST09
+
+[sqlfluff:rules:capitalisation.keywords]
+capitalisation_policy = upper
+
+[sqlfluff:rules:capitalisation.functions]
+extended_capitalisation_policy = lower

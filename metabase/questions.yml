@@ -1,0 +1,13 @@
+# How each query in queries/ appears in Metabase.
+# Name, owner and description come from the header of the .sql file.
+collection: "KopiKita metrics (from Git)"
+database: "App replica"   # the database's name in Metabase Admin > Databases
+
+questions:
+  daily_sales:          {display: line}
+  revenue_monthly:      {display: table}
+  top_products:         {display: bar}
+  new_customers_weekly: {display: bar}
+  customer_health:      {display: table}
+  low_stock:            {display: table}
+  ops_replica_lag:      {display: scalar}

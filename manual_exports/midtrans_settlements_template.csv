@@ -1,0 +1,3 @@
+Order ID,Transaction Time,Payment Type,Gross Amount (IDR),Status,Settlement Time
+10234,2026-12-01 09:14:22,gopay,85000,settlement,2026-12-01 09:14:40
+10198,2026-11-28 20:01:05,bank_transfer,120000,refund,2026-12-01 11:30:00

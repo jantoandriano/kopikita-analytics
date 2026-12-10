@@ -1,0 +1,23 @@
+# Local development only: a fake app database with the analytics views, plus Metabase.
+# Production Metabase lives in metabase/docker-compose.yml.
+services:
+  app-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: kopikita
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: localdev
+      TZ: UTC
+    ports: ["5432:5432"]
+    volumes:
+      - ./db/dev_seed.sql:/docker-entrypoint-initdb.d/01_seed.sql:ro
+      - ./db/01_analytics_views.sql:/docker-entrypoint-initdb.d/02_views.sql:ro
+      - ./db/local_role.sh:/docker-entrypoint-initdb.d/03_role.sh:ro
+      - ./db/02_readonly_role.sql:/sql/02_readonly_role.sql:ro
+
+  metabase:
+    image: metabase/metabase:v0.52.4
+    depends_on: [app-db]
+    ports: ["${METABASE_PORT:-3000}:3000"]   # set METABASE_PORT in .env if 3000 is taken
+    environment:
+      MB_REPORT_TIMEZONE: Asia/Jakarta

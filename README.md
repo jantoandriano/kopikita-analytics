@@ -1,0 +1,77 @@
+# kopikita-analytics (Stage 1 · Starter)
+
+This is the whole data setup for KopiKita at about 10 staff with one analyst. It has no warehouse and no pipelines. Its job is to answer the founders' daily questions safely, with numbers everyone agrees on.
+
+```
+App Postgres (primary) ──streaming replication──▶ Read replica ──┬──▶ Metabase ──▶ dashboards + daily email
+          ▲                                             ▲        └──▶ reports/ ──▶ monthly executive PDF
+   analytics.* views                           read-only role `metabase_ro`
+   (one definition per metric)                 (60 s statement timeout)
+
+Midtrans settlements, Google Ads spend ──manual CSV export──▶ Google Sheets (weekly)
+```
+
+New here? [`HOW_IT_WORKS.md`](HOW_IT_WORKS.md) explains the moving parts, and [`docs/SCHEMA.md`](docs/SCHEMA.md) describes the tables and views.
+
+## The rules this repo enforces
+
+1. **Never query the primary.** Metabase connects only to the read replica, as a read-only user with a 60-second statement timeout. A bad query cannot slow down checkout.
+2. **One definition per metric.** Revenue, active customer and the rest are defined once in [`METRICS.md`](METRICS.md) and implemented once as views in the `analytics` schema. Every saved question reads those views, never raw tables.
+3. **Queries live in Git.** Every Metabase question comes from a `.sql` file in `queries/`. `make sync` pushes them to Metabase, so a change is reviewed in a pull request and can be rolled back.
+4. **CI runs every query.** Each pull request starts a Postgres with the app schema, creates the views and runs every query. A typo or a renamed column fails in CI, not on the CEO's dashboard.
+
+## What is in here
+
+| Path | What it is |
+| --- | --- |
+| `METRICS.md` | The metric definitions everyone agreed on |
+| `db/01_analytics_views.sql` | `analytics` schema and views. Applied on the **primary** by the app team's migration tool; the replica copies them |
+| `db/02_readonly_role.sql` | The `metabase_ro` role: read-only, views only, statement timeout |
+| `db/dev_seed.sql` | A small copy of the app schema with fake data, for local work and CI |
+| `queries/` | One file per saved question, with a header saying who owns it and what it answers |
+| `metabase/` | Self-hosted Metabase (Docker) and `sync_questions.py`, which creates or updates questions from `queries/` |
+| `reports/` | `build_exec_report.py`, which builds the monthly executive PDF from the views |
+| `manual_exports/` | How and when to export Midtrans and Google Ads data, with CSV templates |
+| `scripts/check_queries.py` | Runs every query against a database; used by CI |
+| `scripts/load_olist.py` | Loads the public Olist dataset (~98k real orders) into the local database for realistic testing |
+| `docs/SCHEMA.md` | Tables, views, joins, column meanings and what the data cannot answer |
+| `docs/runbook.md` | What to do when something goes wrong, and the signals that mean it is time for Stage 2 |
+| `HOW_IT_WORKS.md` | How the pieces fit: data flow, guardrails, sync, CI, report |
+| `CLAUDE.md` | Commands and rules for AI coding assistants working in this repo |
+
+## Run locally
+
+Requirements: Docker, Python 3.11+.
+
+```bash
+cp .env.example .env     # set METABASE_PORT and METABASE_URL if port 3000 is taken
+make install             # Python packages (pip install -r requirements.txt)
+make up                  # local Postgres with fake data + Metabase on http://localhost:3000
+make check               # runs every query in queries/ against the local Postgres
+make sync                # creates/updates the Metabase questions (after first-time Metabase setup)
+make test                # unit tests
+```
+
+Optional:
+
+```bash
+python scripts/load_olist.py <folder>   # swap the fake data for ~98k real Olist orders (Kaggle download)
+python scripts/load_olist.py --restore-dummy
+pip install -r reports/requirements.txt
+make report MONTH=2026-11               # monthly executive PDF in reports/out/
+```
+
+`make down` deletes the local database **and** the local Metabase setup (account, API key, dashboards). Use `docker compose stop` / `docker compose start` to pause instead. No `make` (for example on Windows)? [`CLAUDE.md`](CLAUDE.md) lists the direct commands.
+
+## Production setup (one time)
+
+1. **Replica:** create a read replica of the app database (Cloud SQL, RDS, or a Postgres streaming replica).
+2. **Views:** the app team adds `db/01_analytics_views.sql` as a migration on the primary.
+3. **Role:** run `db/02_readonly_role.sql` on the primary as an admin, with a strong password from your secret manager.
+4. **Metabase:** deploy `metabase/docker-compose.yml` on a small VM (2 vCPU, 4 GB RAM is plenty). Put it behind HTTPS and Google sign-in, and back up its own Postgres daily.
+5. **Connect:** in Metabase, add the replica as a database named **App replica** using `metabase_ro`, then run `make sync`.
+6. **Report (monthly):** `python reports/build_exec_report.py --month YYYY-MM --dsn "<replica DSN as metabase_ro>"`, review the suggested actions, send the PDF.
+
+## Cost
+
+One small replica, one small VM, and a few hours a week of analyst time. That is the point of Stage 1: no new systems until a real pain appears. `docs/runbook.md` lists those pains.

@@ -1,0 +1,66 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this repo is
+
+Stage 1 analytics for KopiKita: no warehouse, no pipelines. Metabase reads a **read replica** of the app Postgres as the read-only role `metabase_ro`, which can only see the `analytics` schema (views). Metric logic lives in those views; Metabase questions are `.sql` files in Git pushed to Metabase by a script.
+
+Read before changing SQL or metrics:
+- [docs/SCHEMA.md](docs/SCHEMA.md) — tables, views, joins, column meanings, what the data cannot answer.
+- [METRICS.md](METRICS.md) — the agreed metric definitions. A metric changes here and in its view in the same PR.
+- [HOW_IT_WORKS.md](HOW_IT_WORKS.md) — data flow, guardrails, sync and CI internals. [docs/runbook.md](docs/runbook.md) — incidents and Stage 2 signals.
+
+## Commands
+
+Python 3.11+, dependencies in a venv (`pip install -r requirements.txt`; the PDF report also needs `reports/requirements.txt`). `make` targets load `.env` automatically; without `make` (e.g. plain Windows), load `.env` into the environment first and run the Python commands directly.
+
+| Task | make | Direct |
+| --- | --- | --- |
+| Local Postgres (dummy data) + Metabase | `make up` | `docker compose up -d` (`app-db` only: `docker compose up -d app-db`) |
+| Reset local DB (re-runs seed, views, role) | `make down && make up` | `docker compose down -v` then up |
+| Run every query as `metabase_ro` | `make check` | `python scripts/check_queries.py "postgresql://metabase_ro:localdev@localhost:5432/kopikita"` |
+| Unit tests | `make test` | `pytest -q` |
+| Single test | | `pytest tests/test_sync_questions.py::test_payload_is_a_native_question -q` |
+| Lint (same as CI) | `make lint` | `sqlfluff lint queries db/01_analytics_views.sql`, `ruff check .`, `ruff format --check .`, `python metabase/sync_questions.py --dry-run` |
+| Push questions to Metabase | `make sync` | `python metabase/sync_questions.py` (needs `METABASE_URL`, `METABASE_API_KEY`) |
+| Load realistic data (Olist, local only) | | `python scripts/load_olist.py <folder with Olist CSVs>`; back to dummy data: `--restore-dummy` |
+| Monthly executive PDF | `make report MONTH=2026-11` | `python reports/build_exec_report.py --month 2026-11 [--dsn ...]` → `reports/out/` |
+
+Local connection strings: admin `postgresql://app:localdev@localhost:5432/kopikita`, read-only `postgresql://metabase_ro:localdev@localhost:5432/kopikita`. Inside Docker, Metabase reaches Postgres at host `app-db`. The local Metabase port is `METABASE_PORT` in `.env` (default 3000). The Docker init scripts run only on an empty volume, so after editing `db/*.sql` reset with `down -v`.
+
+## Architecture
+
+```
+public.* (app tables, PII, owned by app team)
+   └─> analytics.* views (db/01_analytics_views.sql)  ← only thing metabase_ro can SELECT
+         └─> queries/*.sql  ──sync_questions.py──>  Metabase cards  ──>  dashboards (built in UI)
+                     └─> scripts/check_queries.py (CI)     reports/build_exec_report.py (PDF)
+```
+
+- **`analytics.orders` is the root view.** It defines `is_paid` (`status = 'paid'`) and `order_date_wib` (UTC → Asia/Jakarta). Every other order-based view builds on it, so changing those two rules changes every number.
+- **Views run with their owner's privileges**, which is how `metabase_ro` reads views without any grant on `public` tables. `db/02_readonly_role.sql` sets the guardrails (read-only transactions, 60 s timeout, 10 connections) and is idempotent; it is applied on the primary and replicates.
+- **Views and the role are applied on the primary** by the app team's migrations, never on the replica. All views are `CREATE OR REPLACE`.
+- **`db/dev_seed.sql` is the CI contract with the app schema.** It must mirror the app's real table definitions; CI builds seed → views → role, then runs every query as `metabase_ro` and asserts it cannot read `public.customers`.
+
+### Saved questions and sync
+
+- Each `queries/<key>.sql` starts with a header: `-- name:`, `-- owner:`, `-- answers:` (required), `-- metric:`, `-- note:` (optional). Header parsing stops at the first non-comment line.
+- Every query file must also be listed in `metabase/questions.yml` with its `display` type, or sync and CI fail.
+- Queries must not mention `public.` (enforced by `tests/test_sync_questions.py`). Column aliases with spaces like `"Revenue (IDR)"` are deliberate Metabase labels; sqlfluff rules for them are disabled in `.sqlfluff`.
+- `sync_questions.py` matches cards by the marker `source: queries/<key>.sql` in the card description, only inside the configured collection. Git wins: name, SQL, display and (empty) visualization settings are overwritten on every sync. Renaming a file creates a new card; deleting a file does not delete its card. Dashboards are not managed by Git.
+- `.github/workflows/sync.yml` is manual-only (`workflow_dispatch`) until a hosted Metabase exists; its commented `push` trigger runs the sync on merge to `main` when `queries/**` or `metabase/questions.yml` change.
+
+## Rules when writing SQL here
+
+- Read `analytics.*` only; revenue = paid orders only; group by `order_date_wib`, never `ordered_at::date`.
+- A number no view provides goes into a view in `db/01_analytics_views.sql` (and `METRICS.md` first), not into a question's SQL.
+- Never expose `email`, `phone` or `address_line` in a view.
+- Do not raise the 60 s statement timeout to fix a slow query; add a date filter or ask for an index on the primary.
+- Avoid the orders × order_items fan-out: sum `orders.total_idr` and item lines in separate subqueries.
+
+## Tooling notes
+
+- Ruff: line length 100, rules `E,F,I,B,UP`, target py311; CI runs `ruff check .` and `ruff format --check .` over the whole repo, including `reports/`.
+- pytest config sets `pythonpath = ["metabase", "scripts"]`, so tests import `sync_questions` directly.
+- Generated PDFs in `reports/out/` and `.env` are git-ignored; manual export CSVs in `manual_exports/` are ignored except the `*_template.csv` files.

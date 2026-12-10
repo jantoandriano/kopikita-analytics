@@ -1,0 +1,9 @@
+.env
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+metabase/backups/
+manual_exports/*.csv
+!manual_exports/*_template.csv
+reports/out/

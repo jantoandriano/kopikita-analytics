@@ -1,0 +1,24 @@
+# Metric definitions
+
+These are the definitions everyone uses: founders, marketing, finance and ops. Each metric is implemented once, as a view in the `analytics` schema (`db/01_analytics_views.sql`). To change a definition, change this file and the view in the same pull request, and tag the metric's owner.
+
+All dates are in **WIB (Asia/Jakarta)**. All money is in **IDR**, including tax, excluding shipping.
+
+| Metric | Definition | View | Owner |
+| --- | --- | --- | --- |
+| **Paid order** | An order whose status is `paid`. Pending, cancelled and refunded orders are not paid orders. | `analytics.orders` (`is_paid`) | Founder (ops) |
+| **Revenue** | Sum of `total_idr` of paid orders, by the date the order was created. Fully refunded orders have status `refunded`, so they drop out automatically. | `analytics.daily_sales` | Founder (finance) |
+| **Average order value (AOV)** | Revenue ÷ paid orders, for the same period. | `analytics.daily_sales` | Founder (finance) |
+| **New customer** | A customer whose first paid order falls in the period. Sign-ups without a paid order do not count. | `analytics.customer_first_order` | Marketing |
+| **Active customer (30d)** | A customer with at least one paid order in the last 30 days. | `analytics.customer_first_order` + `analytics.orders` | Marketing |
+| **Repeat customer** | A customer with 2 or more paid orders, ever. | `analytics.customer_first_order` | Marketing |
+| **Units sold** | Sum of `quantity` on order items of paid orders. | `analytics.order_items` | Ops |
+| **Low stock** | A SKU in a warehouse with fewer than 20 units on hand. | `analytics.stock_levels` | Ops |
+
+## Known limits (accepted for now)
+
+- **Partial refunds** happen in Midtrans and are not in the app database. Revenue here is before partial refunds. Finance reconciles them monthly from the Midtrans export.
+- **History:** the app overwrites an order's status. We can see what an order looks like now, not what it looked like last week.
+- **Ad spend** is not in the database. ROAS is calculated weekly in Google Sheets from the manual export.
+
+When any of these becomes a weekly problem, it is a Stage 2 signal (see `docs/runbook.md`).

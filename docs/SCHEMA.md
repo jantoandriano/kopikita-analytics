@@ -1,0 +1,298 @@
+# Database schema
+
+The structure of the KopiKita app database as this repo sees it: the raw app tables, the `analytics` views built on them, how they relate, and the rules for querying them. Written so a person or an AI assistant can write correct SQL without opening the database.
+
+Source of truth: [`db/dev_seed.sql`](../db/dev_seed.sql) (app tables, mirrors the app's migrations), [`db/01_analytics_views.sql`](../db/01_analytics_views.sql) (views) and [`METRICS.md`](../METRICS.md) (metric definitions). If this file disagrees with them, they win; update this file.
+
+## Rules for writing queries (read first)
+
+1. **Query `analytics.*` only.** Saved questions, reports and ad-hoc SQL read the views. The `public` tables are listed here so you understand the views; the `metabase_ro` role cannot read them (`permission denied`), and CI fails any file in `queries/` that mentions `public.`.
+2. **Revenue means paid orders only.** Filter `is_paid` (or read `analytics.daily_sales`, which already does). Never sum `total_idr` over all orders.
+3. **Group by WIB dates.** Use `order_date_wib`, never `ordered_at::date` (that is UTC and shifts orders made between 00:00 and 07:00 WIB to the previous day).
+4. **Money is IDR, whole rupiah,** type `numeric`, including tax, excluding shipping.
+5. **No personal data.** Email, phone and address exist only in `public.customers` and are deliberately absent from every view. Do not add them to a view.
+6. **Read-only, 60 s limit.** Queries run on a read replica as `metabase_ro`, inside read-only transactions with a 60-second statement timeout. Always filter by date on large views.
+7. **A new number needs a view, not clever SQL in a question.** Add the metric to `METRICS.md`, then a view in `db/01_analytics_views.sql`, then the query.
+
+## Entity-relationship diagram
+
+```mermaid
+erDiagram
+    customers ||--o{ orders : "places (orders.customer_id)"
+    orders ||--|{ order_items : "contains (order_items.order_id)"
+    order_items }o..o{ stock_levels : "same sku (text match, no FK)"
+
+    customers {
+        bigint id PK
+        text email "PII"
+        text phone "PII, nullable"
+        text address_line "PII, nullable"
+        text city "nullable"
+        timestamptz created_at "sign-up time, UTC"
+        timestamptz updated_at
+    }
+    orders {
+        bigint id PK
+        bigint customer_id FK
+        text status "pending | paid | refunded | cancelled"
+        numeric total_idr "order total, IDR"
+        timestamptz created_at "order time, UTC"
+        timestamptz updated_at "last status change"
+    }
+    order_items {
+        bigint id PK
+        bigint order_id FK
+        text sku
+        int quantity
+        numeric price_idr "unit price, IDR"
+        timestamptz updated_at
+    }
+    stock_levels {
+        text warehouse_id PK
+        text sku PK
+        int on_hand "units now"
+        timestamptz updated_at
+    }
+```
+
+Solid lines are enforced foreign keys. The dotted line is a soft relation: `sku` is free text in both tables, and there is no `products` table.
+
+## View lineage
+
+```mermaid
+flowchart LR
+    subgraph public ["public (raw app tables, blocked for metabase_ro)"]
+        C[customers]
+        O[orders]
+        I[order_items]
+        S[stock_levels]
+    end
+    subgraph analytics ["analytics (what queries read)"]
+        AO[orders]
+        AI[order_items]
+        DS[daily_sales]
+        CF[customer_first_order]
+        SL[stock_levels]
+    end
+    O --> AO
+    I --> AI
+    AO --> AI
+    AO --> DS
+    C --> CF
+    AO --> CF
+    S --> SL
+```
+
+`analytics.orders` is the root: it decides what "paid" means and which WIB day an order belongs to. Every other order-based view inherits those two rules from it.
+
+## Raw app tables (`public`)
+
+Owned by the app team and changed by their migrations. For local row counts and value examples, see [Local test data](#local-test-data).
+
+### `public.customers` — one row per customer account
+
+| Column | Type | Null | Meaning |
+| --- | --- | --- | --- |
+| `id` | bigint | no | Primary key |
+| `email` | text | no | **Personal data.** Not exposed in any view |
+| `phone` | text | yes | **Personal data.** Not exposed |
+| `address_line` | text | yes | **Personal data.** Not exposed |
+| `city` | text | yes | City on the account, e.g. `Jakarta`, `Bandung`. Not the shipping city of each order |
+| `created_at` | timestamptz | no | Sign-up time (UTC) |
+| `updated_at` | timestamptz | no | Last profile change |
+
+### `public.orders` — one row per order
+
+| Column | Type | Null | Meaning |
+| --- | --- | --- | --- |
+| `id` | bigint | no | Primary key |
+| `customer_id` | bigint | no | FK → `customers.id` |
+| `status` | text | no | `CHECK` in `pending`, `paid`, `refunded`, `cancelled`. **Overwritten in place**; there is no status history |
+| `total_idr` | numeric(14,0) | no | Order total in IDR, incl. tax, excl. shipping. Not enforced to equal the sum of its items |
+| `created_at` | timestamptz | no | When the order was placed (UTC). Revenue is dated by this, not by payment time |
+| `updated_at` | timestamptz | no | Last change, usually the last status change |
+
+### `public.order_items` — one row per product line in an order
+
+| Column | Type | Null | Meaning |
+| --- | --- | --- | --- |
+| `id` | bigint | no | Primary key |
+| `order_id` | bigint | no | FK → `orders.id`. Has no date of its own; it takes the order's date |
+| `sku` | text | no | Product code, e.g. `ARABICA-GAYO-500` (dummy) or `TELEPHONY-E7CC48` (Olist). No FK |
+| `quantity` | int | no | Units on this line |
+| `price_idr` | numeric(14,0) | no | Unit price at the time of the order |
+| `updated_at` | timestamptz | no | Last change |
+
+### `public.stock_levels` — one row per SKU per warehouse, current state only
+
+| Column | Type | Null | Meaning |
+| --- | --- | --- | --- |
+| `warehouse_id` | text | no | PK part 1, e.g. `JKT-1`, `BDG-1`, `SBY-1` |
+| `sku` | text | no | PK part 2. Same codes as `order_items.sku`, no FK |
+| `on_hand` | int | no | Units in the warehouse now. Overwritten; no history |
+| `updated_at` | timestamptz | no | Last stock update |
+
+## Analytics views (`analytics`) — what queries read
+
+All views are plain (not materialized): they always show current data from the replica.
+
+### `analytics.orders` — one row per order
+
+The base of every revenue number.
+
+| Column | Type | From | Meaning |
+| --- | --- | --- | --- |
+| `order_id` | bigint | `orders.id` | Order key |
+| `customer_id` | bigint | `orders.customer_id` | Join to `customer_first_order.customer_id` |
+| `order_status` | text | `orders.status` | Current status |
+| `is_paid` | boolean | `status = 'paid'` | **The** paid flag. Refunded, cancelled and pending are not paid |
+| `total_idr` | numeric | `orders.total_idr` | Order value |
+| `ordered_at` | timestamptz | `orders.created_at` | Exact time (UTC). Use for ordering, not for grouping by day |
+| `order_date_wib` | date | `created_at` in Asia/Jakarta | **Use this for every date filter and group-by** |
+| `updated_at` | timestamptz | `orders.updated_at` | Last status change |
+
+### `analytics.order_items` — one row per order line, with its order's date and paid flag
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `order_item_id` | bigint | Line key |
+| `order_id` | bigint | Join to `analytics.orders.order_id` |
+| `order_date_wib` | date | Copied from the order |
+| `is_paid` | boolean | Copied from the order. Filter on it for units sold |
+| `sku` | text | Product code |
+| `quantity` | int | Units |
+| `price_idr` | numeric | Unit price |
+| `line_total_idr` | numeric | `quantity * price_idr` |
+
+### `analytics.daily_sales` — one row per WIB day **that has at least one paid order**
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `order_date_wib` | date | The day |
+| `paid_orders` | bigint | Count of paid orders |
+| `revenue_idr` | numeric | Sum of `total_idr` of paid orders. **The** revenue number |
+| `aov_idr` | numeric | `revenue_idr / paid_orders`, rounded to whole rupiah |
+
+Days with no paid orders have no row. For a continuous chart, join to `generate_series` of dates. For AOV over a period, compute `sum(revenue_idr) / sum(paid_orders)`; do not average the daily `aov_idr`.
+
+### `analytics.customer_first_order` — one row per customer (including those who never paid)
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `customer_id` | bigint | Customer key |
+| `city` | text | Account city |
+| `signup_date_wib` | date | Sign-up day in WIB |
+| `first_paid_order_date_wib` | date | Day of the first paid order. `NULL` if they never paid. Drives **New customer** |
+| `last_paid_order_date_wib` | date | Day of the latest paid order, as of now. `NULL` if never paid |
+| `paid_orders` | bigint | Paid orders ever. `0` if never paid. `>= 2` means **Repeat customer** |
+
+`last_paid_order_date_wib` and `paid_orders` describe today, not a past month. For "active as of the end of October", count from `analytics.orders` with a date filter instead.
+
+### `analytics.stock_levels` — one row per SKU per warehouse, now
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `warehouse_id` | text | Warehouse |
+| `sku` | text | Product code |
+| `on_hand` | int | Units now |
+| `is_low_stock` | boolean | `on_hand < 20`, the agreed threshold |
+| `updated_at` | timestamptz | Last update |
+
+## How to join
+
+| From | To | On | Cardinality | Notes |
+| --- | --- | --- | --- | --- |
+| `analytics.orders` | `analytics.customer_first_order` | `customer_id` | many → 1 | Use for revenue by city |
+| `analytics.order_items` | `analytics.orders` | `order_id` | many → 1 | Rarely needed: items already carry the date and paid flag |
+| `analytics.order_items` | `analytics.stock_levels` | `sku` | many ↔ many | One SKU sits in several warehouses. Aggregate sales by `sku` first, then join |
+| `analytics.daily_sales` | anything | `order_date_wib` | 1 per day | Already aggregated; do not join back to orders and sum again |
+
+**Fan-out trap:** joining `orders` to `order_items` and then summing `orders.total_idr` counts each order once per line and inflates revenue. Sum order totals from `orders` (or `daily_sales`) and units or line totals from `order_items`, in separate subqueries.
+
+**Two revenue totals:** sum of `orders.total_idr` (order revenue, the official number) and sum of `order_items.line_total_idr` (product sales) are close but not guaranteed equal, because the database does not enforce that an order total equals its lines. Use order revenue for company totals and product sales only to split by SKU.
+
+## Example queries
+
+Revenue, orders and AOV for one month:
+
+```sql
+SELECT
+    sum(revenue_idr) AS revenue_idr,
+    sum(paid_orders) AS paid_orders,
+    round(sum(revenue_idr) / nullif(sum(paid_orders), 0)) AS aov_idr
+FROM analytics.daily_sales
+WHERE order_date_wib >= DATE '2026-11-01' AND order_date_wib < DATE '2026-12-01';
+```
+
+Revenue by city for one month:
+
+```sql
+SELECT c.city, sum(o.total_idr) AS revenue_idr
+FROM analytics.orders AS o
+INNER JOIN analytics.customer_first_order AS c ON o.customer_id = c.customer_id
+WHERE o.is_paid
+  AND o.order_date_wib >= DATE '2026-11-01' AND o.order_date_wib < DATE '2026-12-01'
+GROUP BY c.city
+ORDER BY revenue_idr DESC;
+```
+
+New customers per month:
+
+```sql
+SELECT date_trunc('month', first_paid_order_date_wib)::date AS month, count(*) AS new_customers
+FROM analytics.customer_first_order
+WHERE first_paid_order_date_wib IS NOT NULL
+GROUP BY 1
+ORDER BY 1;
+```
+
+Low-stock SKUs with their sales over the last 30 days (all warehouses):
+
+```sql
+SELECT s.warehouse_id, s.sku, s.on_hand, coalesce(v.units_30d, 0) AS units_sold_30d
+FROM analytics.stock_levels AS s
+LEFT JOIN (
+    SELECT sku, sum(quantity) AS units_30d
+    FROM analytics.order_items
+    WHERE is_paid AND order_date_wib > (now() AT TIME ZONE 'Asia/Jakarta')::date - 30
+    GROUP BY sku
+) AS v ON s.sku = v.sku
+WHERE s.is_low_stock
+ORDER BY s.on_hand;
+```
+
+## What the data cannot answer (yet)
+
+| Question | Why not | Where it lives instead |
+| --- | --- | --- |
+| Product names, categories, cost, margin | No `products` table; only SKU codes | App admin / spreadsheet |
+| Which warehouse shipped an order | Orders have no `warehouse_id` | Not recorded |
+| Status on a past date ("pending last Tuesday?") | `status` is overwritten | Needs history (Stage 2) |
+| Stock on a past date | `on_hand` is overwritten | Needs snapshots (Stage 2) |
+| Payment date, partial refunds, fees | Not in the app database | Midtrans export (`manual_exports/`) |
+| Ad spend, ROAS, traffic source | Not in the app database | Google Ads export, weekly Sheet |
+| Shipping cost or delivery city | Not stored | — |
+
+## Local test data
+
+The local database (`docker compose`) holds one of two datasets in the same tables. Views, role and queries are identical for both; only the rows differ. CI always uses the dummy data.
+
+| | Dummy (`db/dev_seed.sql`) | Olist (`scripts/load_olist.py`) |
+| --- | --- | --- |
+| Load | `make up` on an empty volume, or `python scripts/load_olist.py --restore-dummy` | `python scripts/load_olist.py <folder with the Olist CSVs>` |
+| Source | Generated, deterministic | Real Brazilian marketplace orders 2017-01 to 2018-08-21 ([Kaggle](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce), CC BY-NC-SA 4.0), shifted by whole weeks to end this week |
+| Customers / orders / order lines | 200 / 1,500 / 3,500 | ~95k / ~98k / ~101k |
+| History | Last 90 days | About 20 months |
+| `customers.city` | Jakarta, Bandung, Surabaya, Yogyakarta | Brazilian state mapped to an Indonesian city (12 cities + `Other cities`) |
+| `customers` personal data | Fake email; phone and address empty | Same |
+| `orders.status` | All four values | `paid`, `cancelled`, `pending`; **no `refunded`** (Olist has none) |
+| Prices | Coffee products, IDR | BRL x 3,000 rounded to Rp 100, shipping excluded |
+| `sku` | 6 coffee codes, e.g. `ARABICA-GAYO-500` | ~33k codes `<CATEGORY>-<6 chars>`, e.g. `TELEPHONY-E7CC48`; the prefix is the Olist product category |
+| Repeat customers | Nearly all | About 3% (typical for a marketplace) |
+| `stock_levels` | 6 hand-written rows | **Synthetic**: the top 40 SKUs of the last 30 days over `JKT-1`, `SBY-1`, `BDG-1` |
+
+Do not treat Olist patterns as KopiKita facts: they are a realistic stand-in for testing queries, dashboards and the report at scale.
+
+## Performance notes
+
+Only primary keys are indexed in the schema this repo knows about. Filters on `orders.created_at` and joins on `orders.customer_id` / `order_items.order_id` scan whole tables. That is fine at today's size; when a query nears the 60-second limit, ask the app team for indexes on those columns (on the primary) rather than raising the timeout. See [`docs/runbook.md`](runbook.md).

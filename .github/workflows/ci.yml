@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  pull_request:
+
+jobs:
+  queries:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: kopikita
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U app"
+          --health-interval 5s --health-retries 10
+    env:
+      ADMIN_DSN: postgresql://app:ci@localhost:5432/kopikita
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11", cache: pip}
+      - run: pip install -r requirements.txt
+
+      - name: Lint SQL and Python
+        run: |
+          sqlfluff lint queries db/01_analytics_views.sql
+          ruff check . && ruff format --check .
+
+      - name: Unit tests
+        run: pytest -q
+
+      - name: Every query is listed and has a valid header
+        run: python metabase/sync_questions.py --dry-run
+
+      - name: Build the app schema, views and read-only role
+        run: |
+          psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -f db/dev_seed.sql
+          psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -f db/01_analytics_views.sql
+          psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -v metabase_password=ci -f db/02_readonly_role.sql
+
+      - name: Run every query as metabase_ro
+        run: python scripts/check_queries.py "postgresql://metabase_ro:ci@localhost:5432/kopikita"
+
+      - name: metabase_ro cannot read raw tables
+        run: |
+          if psql "postgresql://metabase_ro:ci@localhost:5432/kopikita" -c "SELECT email FROM public.customers LIMIT 1"; then
+            echo "metabase_ro can read raw personal data" && exit 1
+          fi

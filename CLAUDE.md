@@ -17,6 +17,7 @@ Python 3.11+, dependencies in a venv (`pip install -r requirements.txt`; the PDF
 
 | Task | make | Direct |
 | --- | --- | --- |
+| Fresh clone to full demo (stack, Metabase setup, questions, dashboards) | `make demo` | `docker compose up -d` then `python scripts/demo.py` (`OLIST_DIR=<folder>` for Olist) |
 | Local Postgres (dummy data) + Metabase | `make up` | `docker compose up -d` (`app-db` only: `docker compose up -d app-db`) |
 | Reset local DB (re-runs seed, views, role) | `make down && make up` | `docker compose down -v` then up |
 | Run every query as `metabase_ro` | `make check` | `python scripts/check_queries.py "postgresql://metabase_ro:localdev@localhost:5432/kopikita"` |
@@ -24,7 +25,8 @@ Python 3.11+, dependencies in a venv (`pip install -r requirements.txt`; the PDF
 | Unit tests | `make test` | `pytest -q` |
 | Single test | | `pytest tests/test_sync_questions.py::test_payload_is_a_native_question -q` |
 | Lint (same as CI) | `make lint` | `sqlfluff lint queries db/01_analytics_views.sql tests/sql`, `ruff check .`, `ruff format --check .`, `python metabase/sync_questions.py --dry-run` |
-| Push questions to Metabase | `make sync` | `python metabase/sync_questions.py` (needs `METABASE_URL`, `METABASE_API_KEY`) |
+| Push questions, then dashboards, to Metabase | `make sync` | `python metabase/sync_questions.py`, `python metabase/dashboards.py import` (needs `METABASE_URL`, `METABASE_API_KEY`) |
+| Write UI dashboard changes to Git | `make dashboards-export` | `python metabase/dashboards.py export` |
 | Load realistic data (Olist, local only) | | `python scripts/load_olist.py <folder with Olist CSVs>`; back to dummy data: `--restore-dummy` |
 | Monthly executive PDF | `make report MONTH=2026-11` | `python reports/build_exec_report.py --month 2026-11 [--dsn ...]` → `reports/out/` |
 
@@ -35,7 +37,7 @@ Local connection strings: admin `postgresql://app:localdev@localhost:5432/kopiki
 ```
 public.* (app tables, PII, owned by app team)
    └─> analytics.* views (db/01_analytics_views.sql)  ← only thing metabase_ro can SELECT
-         └─> queries/*.sql  ──sync_questions.py──>  Metabase cards  ──>  dashboards (built in UI)
+         └─> queries/*.sql  ──sync_questions.py──>  Metabase cards  ──dashboards.py──>  dashboards (metabase/dashboards/*.json)
                      └─> scripts/check_queries.py (CI)     reports/build_exec_report.py (PDF)
 ```
 
@@ -50,7 +52,8 @@ public.* (app tables, PII, owned by app team)
 - Dashboard filters use Metabase syntax, always optional: `[[AND coalesce(city, 'Unknown') = {{city}}]]`. Sync sends each `{{name}}` as a text template tag; `check_queries.py` runs such queries with and without the filter; a test fails if a `{{tag}}` is outside `[[ ]]`.
 - Every query file must also be listed in `metabase/questions.yml` with its `display` type, or sync and CI fail.
 - Queries must not mention `public.` (enforced by `tests/test_sync_questions.py`). Column aliases with spaces like `"Revenue (IDR)"` are deliberate Metabase labels; sqlfluff rules for them are disabled in `.sqlfluff`.
-- `sync_questions.py` matches cards by the marker `source: queries/<key>.sql` in the card description, only inside the configured collection. Git wins: name, SQL, display and (empty) visualization settings are overwritten on every sync. Renaming a file creates a new card; deleting a file does not delete its card. Dashboards are not managed by Git.
+- `sync_questions.py` matches cards by the marker `source: queries/<key>.sql` in the card description, only inside the configured collection. Git wins: name, SQL, display and (empty) visualization settings are overwritten on every sync. Renaming a file creates a new card; deleting a file does not delete its card.
+- Dashboards are designed in the UI and stored in `metabase/dashboards/<key>.json` (`dashboards.py export` / `import`). The JSON is id-free: cards by query key, links as `dashboard://<key>`, matched by the marker `source: metabase/dashboards/<key>.json`. Import overwrites the dashboard (Git wins), so export after UI changes. Dashboards may only use questions from `queries/`.
 - `.github/workflows/sync.yml` is manual-only (`workflow_dispatch`) until a hosted Metabase exists; its commented `push` trigger runs the sync on merge to `main` when `queries/**` or `metabase/questions.yml` change.
 
 ## Rules when writing SQL here

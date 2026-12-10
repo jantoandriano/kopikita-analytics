@@ -1,0 +1,146 @@
+{
+  "name": "C Level Dashboard",
+  "description": "C-level view: headline KPIs for the last complete month, why revenue moved, cities and customer segments.",
+  "width": "fixed",
+  "parameters": [],
+  "dashcards": [
+    {
+      "card": null,
+      "row": 0,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 2,
+      "parameter_mappings": [],
+      "visualization_settings": {
+        "virtual_card": {
+          "name": null,
+          "display": "text",
+          "visualization_settings": {},
+          "dataset_query": {},
+          "archived": false
+        },
+        "text": "**Last complete month vs the month before.** Whole company. Detail: [City performance](dashboard://city_performance) · [Revenue drivers](dashboard://revenue_drivers) · [Customer segments](dashboard://customer_segments) · [Operations](dashboard://operations)"
+      }
+    },
+    {
+      "card": "exec_kpis_monthly",
+      "row": 2,
+      "col": 0,
+      "size_x": 8,
+      "size_y": 3,
+      "parameter_mappings": [],
+      "visualization_settings": {
+        "scalar.field": "Revenue (IDR)",
+        "card.title": "Revenue"
+      }
+    },
+    {
+      "card": "exec_kpis_monthly",
+      "row": 2,
+      "col": 8,
+      "size_x": 8,
+      "size_y": 3,
+      "parameter_mappings": [],
+      "visualization_settings": {
+        "scalar.field": "Paid orders",
+        "card.title": "Paid orders"
+      }
+    },
+    {
+      "card": "exec_kpis_monthly",
+      "row": 2,
+      "col": 16,
+      "size_x": 8,
+      "size_y": 3,
+      "parameter_mappings": [],
+      "visualization_settings": {
+        "scalar.field": "AOV (IDR)",
+        "card.title": "Average order value"
+      }
+    },
+    {
+      "card": "exec_kpis_monthly",
+      "row": 5,
+      "col": 0,
+      "size_x": 8,
+      "size_y": 3,
+      "parameter_mappings": [],
+      "visualization_settings": {
+        "scalar.field": "Paying customers",
+        "card.title": "Paying customers"
+      }
+    },
+    {
+      "card": "exec_kpis_monthly",
+      "row": 5,
+      "col": 8,
+      "size_x": 8,
+      "size_y": 3,
+      "parameter_mappings": [],
+      "visualization_settings": {
+        "scalar.field": "New customers",
+        "card.title": "New customers"
+      }
+    },
+    {
+      "card": "exec_kpis_monthly",
+      "row": 5,
+      "col": 16,
+      "size_x": 8,
+      "size_y": 3,
+      "parameter_mappings": [],
+      "visualization_settings": {
+        "scalar.field": "Cancellation rate (%)",
+        "card.title": "Cancellation rate (%)",
+        "scalar.switch_positive_negative": true
+      }
+    },
+    {
+      "card": "revenue_bridge",
+      "row": 8,
+      "col": 0,
+      "size_x": 10,
+      "size_y": 8,
+      "parameter_mappings": [],
+      "visualization_settings": {
+        "card.title": "Why revenue changed last month"
+      }
+    },
+    {
+      "card": "revenue_monthly",
+      "row": 8,
+      "col": 10,
+      "size_x": 14,
+      "size_y": 8,
+      "parameter_mappings": [],
+      "visualization_settings": {}
+    },
+    {
+      "card": "daily_sales",
+      "row": 16,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 6,
+      "parameter_mappings": [],
+      "visualization_settings": {}
+    },
+    {
+      "card": "city_scorecard",
+      "row": 22,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 14,
+      "parameter_mappings": [],
+      "visualization_settings": {}
+    },
+    {
+      "card": "customer_segments",
+      "row": 36,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 9,
+      "parameter_mappings": [],
+      "visualization_settings": {}
+    }
+  ]
+}

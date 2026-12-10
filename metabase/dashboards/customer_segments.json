@@ -1,0 +1,141 @@
+{
+  "name": "Customer segments",
+  "description": "Customers by how recently and how often they buy (fixed-rule RFM), what to do with each group, and who to win back. As of today.",
+  "width": "fixed",
+  "parameters": [
+    {
+      "slug": "city",
+      "values_query_type": "list",
+      "name": "City",
+      "isMultiSelect": false,
+      "type": "string/=",
+      "sectionId": "string",
+      "values_source_type": "card",
+      "id": "city",
+      "values_source_config": {
+        "value_field": [
+          "field",
+          "City",
+          {
+            "base-type": "type/Text"
+          }
+        ],
+        "card": "city_scorecard"
+      }
+    }
+  ],
+  "dashcards": [
+    {
+      "card": "customer_segments",
+      "row": 0,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 9,
+      "parameter_mappings": [
+        {
+          "parameter_id": "city",
+          "target": [
+            "variable",
+            [
+              "template-tag",
+              "city"
+            ]
+          ]
+        }
+      ],
+      "visualization_settings": {}
+    },
+    {
+      "card": "customer_segments_by_city",
+      "row": 9,
+      "col": 0,
+      "size_x": 15,
+      "size_y": 13,
+      "parameter_mappings": [
+        {
+          "parameter_id": "city",
+          "target": [
+            "variable",
+            [
+              "template-tag",
+              "city"
+            ]
+          ]
+        }
+      ],
+      "visualization_settings": {
+        "graph.dimensions": [
+          "City",
+          "Customer group"
+        ],
+        "stackable.stack_type": "normalized",
+        "series_settings": {
+          "Engaged": {
+            "color": "#1957a8"
+          },
+          "New": {
+            "color": "#84b9f3"
+          },
+          "Slipping": {
+            "color": "#f08f8f"
+          },
+          "Lost": {
+            "color": "#9a1d1e"
+          }
+        },
+        "graph.y_axis.title_text": "Share of customers",
+        "graph.x_axis.title_text": "City",
+        "graph.metrics": [
+          "Customers"
+        ]
+      }
+    },
+    {
+      "card": null,
+      "row": 9,
+      "col": 15,
+      "size_x": 9,
+      "size_y": 13,
+      "parameter_mappings": [],
+      "visualization_settings": {
+        "virtual_card": {
+          "name": null,
+          "display": "text",
+          "visualization_settings": {},
+          "dataset_query": {},
+          "archived": false
+        },
+        "text": "**How segments work**\n\nEach customer with a paid order, by **days since last order** and **paid orders ever**:\n\n| Segment | Orders | Last order |\n|---|---|---|\n| Champions | 3+ | ≤ 30 days |\n| Loyal | 3+ | ≤ 90 days |\n| Returning | 2 | ≤ 90 days |\n| New | 1 | ≤ 30 days |\n| Needs second order | 1 | ≤ 90 days |\n| At risk | 2+ | ≤ 180 days |\n| Hibernating | 1 | ≤ 180 days |\n| Lost | any | > 180 days |\n\nFixed rules, not quintiles: a customer moves only when their behaviour does. **High value** = top 20% by lifetime revenue."
+      }
+    },
+    {
+      "card": "win_back_list",
+      "row": 22,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 12,
+      "parameter_mappings": [
+        {
+          "parameter_id": "city",
+          "target": [
+            "variable",
+            [
+              "template-tag",
+              "city"
+            ]
+          ]
+        }
+      ],
+      "visualization_settings": {}
+    },
+    {
+      "card": "customer_health",
+      "row": 34,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 3,
+      "parameter_mappings": [],
+      "visualization_settings": {}
+    }
+  ]
+}

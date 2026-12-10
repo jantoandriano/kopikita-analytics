@@ -36,7 +36,7 @@ Generation ──▶ Ingestion ──▶ Storage ──▶ Transformation ──
 | **Ingestion** | Postgres streaming replication copies the app database to the replica with no code. Midtrans and Google Ads are exported by hand every Monday | Infrastructure (no code); `manual_exports/` |
 | **Storage** | The read replica is the only store. Views store no data. Metabase keeps its own metadata in its own Postgres | `docker-compose.yml`, `metabase/docker-compose.yml` |
 | **Transformation** | Views compute every metric at query time. `analytics.orders` defines the paid flag and the WIB date for everything else | `db/01_analytics_views.sql`, `METRICS.md` |
-| **Serving** | Saved Metabase questions, dashboards built in the Metabase UI, and the monthly PDF | `queries/`, `metabase/questions.yml`, `metabase/sync_questions.py`, `reports/` |
+| **Serving** | Saved Metabase questions, dashboards (designed in the Metabase UI, stored as JSON in Git), and the monthly PDF | `queries/`, `metabase/questions.yml`, `metabase/sync_questions.py`, `metabase/dashboards/`, `reports/` |
 
 Some concerns span every stage. The book calls them "undercurrents":
 
@@ -80,12 +80,23 @@ Some concerns span every stage. The book calls them "undercurrents":
 
 Requirements: Docker, Python 3.11+.
 
+One command, from a fresh clone to every dashboard (about a minute once the images are pulled):
+
 ```bash
-cp .env.example .env     # set METABASE_PORT and METABASE_URL if port 3000 is taken
+cp .env.example .env     # set the ports if 3000 or 5432 are taken
 make install             # Python packages (pip install -r requirements.txt)
-make up                  # local Postgres with fake data + Metabase on http://localhost:3000
+make demo                # Postgres + Metabase, first-time Metabase setup, questions, dashboards
+```
+
+`make demo` creates a local Metabase admin from `DEMO_ADMIN_EMAIL` / `DEMO_ADMIN_PASSWORD` in `.env`, connects the database as `metabase_ro`, syncs every question and imports every dashboard from `metabase/dashboards/`. Add `OLIST_DIR=<folder>` for the realistic Olist data. On a Metabase that is already set up it uses `METABASE_API_KEY` instead.
+
+Day to day:
+
+```bash
 make check               # runs every query in queries/ against the local Postgres
-make sync                # creates/updates the Metabase questions (after first-time Metabase setup)
+make datatest            # data tests: invariants + golden fixtures
+make sync                # questions, then dashboards, to Metabase
+make dashboards-export   # after changing a dashboard in the Metabase UI: write it to Git
 make test                # unit tests
 ```
 

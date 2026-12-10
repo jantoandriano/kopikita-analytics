@@ -52,7 +52,14 @@ def test_filters_become_optional_text_tags_with_stable_ids():
 def test_city_questions_can_be_filtered_by_city():
     _, questions = load_questions()
     by_key = {q.key: q for q in questions}
-    for key in ("city_scorecard", "city_revenue_monthly", "city_order_outcomes"):
+    for key in (
+        "city_scorecard",
+        "city_revenue_monthly",
+        "city_order_outcomes",
+        "revenue_bridge",
+        "revenue_drivers_monthly",
+        "revenue_change_by_city",
+    ):
         assert "city" in template_tags(by_key[key].sql), key
 
 

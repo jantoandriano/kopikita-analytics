@@ -14,3 +14,6 @@ questions:
   city_scorecard:       {display: table}
   city_revenue_monthly: {display: line}
   city_order_outcomes:  {display: table}
+  revenue_bridge:          {display: waterfall}
+  revenue_drivers_monthly: {display: table}
+  revenue_change_by_city:  {display: table}

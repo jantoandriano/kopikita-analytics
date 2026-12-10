@@ -32,18 +32,25 @@ customers AS (
     FROM analytics.customer_first_order AS c
     CROSS JOIN bounds AS b
     GROUP BY c.city
+),
+
+-- Share of revenue is computed over all cities before the dashboard's city filter applies.
+scorecard AS (
+    SELECT
+        coalesce(cu.city, 'Unknown') AS "City",
+        coalesce(s.revenue_idr, 0) AS "Revenue last 30d (IDR)",
+        round(100.0 * (s.revenue_idr / nullif(s.prev_revenue_idr, 0) - 1), 1) AS "Growth vs previous 30d (%)",
+        round(100.0 * s.revenue_idr / nullif(sum(s.revenue_idr) OVER (), 0), 1) AS "Share of revenue (%)",
+        coalesce(s.paid_orders, 0) AS "Paid orders last 30d",
+        round(s.revenue_idr / nullif(s.paid_orders, 0), 0) AS "AOV last 30d (IDR)",
+        cu.active_customers AS "Active customers (30d)",
+        cu.new_customers AS "New customers (30d)",
+        round(100.0 * cu.repeat_customers / nullif(cu.paying_customers, 0), 1) AS "Repeat rate (%)"
+    FROM customers AS cu
+    LEFT JOIN sales AS s ON cu.city IS NOT DISTINCT FROM s.city
 )
 
-SELECT
-    coalesce(cu.city, 'Unknown') AS "City",
-    coalesce(s.revenue_idr, 0) AS "Revenue last 30d (IDR)",
-    round(100.0 * (s.revenue_idr / nullif(s.prev_revenue_idr, 0) - 1), 1) AS "Growth vs previous 30d (%)",
-    round(100.0 * s.revenue_idr / nullif(sum(s.revenue_idr) OVER (), 0), 1) AS "Share of revenue (%)",
-    coalesce(s.paid_orders, 0) AS "Paid orders last 30d",
-    round(s.revenue_idr / nullif(s.paid_orders, 0), 0) AS "AOV last 30d (IDR)",
-    cu.active_customers AS "Active customers (30d)",
-    cu.new_customers AS "New customers (30d)",
-    round(100.0 * cu.repeat_customers / nullif(cu.paying_customers, 0), 1) AS "Repeat rate (%)"
-FROM customers AS cu
-LEFT JOIN sales AS s ON cu.city IS NOT DISTINCT FROM s.city
-ORDER BY 2 DESC;
+SELECT *
+FROM scorecard
+WHERE TRUE [[AND "City" = {{city}}]]
+ORDER BY "Revenue last 30d (IDR)" DESC;

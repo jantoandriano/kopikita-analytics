@@ -13,5 +13,6 @@ WHERE
     o.is_paid
     AND o.order_date_wib
     >= (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta')::date) - interval '11 months')::date
+    [[AND coalesce(c.city, 'Unknown') = {{city}}]]
 GROUP BY 1, 2
 ORDER BY 1, 2;

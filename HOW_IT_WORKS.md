@@ -43,9 +43,11 @@ Everything is created on the **primary** and copied to the replica by Postgres r
 ```
 public.orders ──▶ analytics.orders ──┬──▶ analytics.daily_sales          (revenue, paid orders, AOV)
                   (is_paid,          ├──▶ analytics.order_items          (units sold, paid orders only)
-                   order_date_wib)   └──▶ analytics.customer_first_order (new / active / repeat customers)
+                   order_date_wib)   ├──▶ analytics.customer_first_order (new / active / repeat customers)
+                                     └──▶ analytics.order_outcomes_daily (paid / pending / cancelled per city)
 public.order_items ─────────────────────▶ analytics.order_items
 public.customers ───────────────────────▶ analytics.customer_first_order (city only, no email/phone/address)
+                 ───────────────────────▶ analytics.order_outcomes_daily (city only)
 public.stock_levels ────────────────────▶ analytics.stock_levels         (is_low_stock = on_hand < 20)
 ```
 
@@ -88,6 +90,14 @@ Each file in [`queries/`](queries/) is one Metabase question. It starts with a c
 SELECT ... FROM analytics.daily_sales ...
 ```
 
+**Dashboard filters.** A query can take a filter in Metabase's syntax, always inside an optional clause so the question still runs when nothing is picked:
+
+```sql
+WHERE order_date_wib >= ... [[AND coalesce(city, 'Unknown') = {{city}}]]
+```
+
+Each `{{name}}` becomes a text filter on the card. Wire it to a dashboard filter in the UI (the City performance dashboard maps one `City` filter to every city card). Put the filter where it does not change what the other rows mean: the city scorecard filters *after* computing each city's share of revenue, so the share stays a share of the company total.
+
 [`metabase/questions.yml`](metabase/questions.yml) adds the chart type for each file (`line`, `bar`, `table`, `scalar`), plus the name of the Metabase collection and of the database connection to use. Every `.sql` file must be listed there, or the sync refuses to run.
 
 ## 4. Sync: how a file becomes a Metabase question
@@ -111,6 +121,7 @@ Things to know about the sync:
 
 - **Git wins.** Every sync overwrites the name, description, SQL and chart type of each question. An edit made in the Metabase UI is lost on the next sync. Change the `.sql` file instead.
 - **Matching uses the marker, not the name.** The description ends with `source: queries/<file>.sql`. Renaming the question in its header updates the existing card instead of creating a copy, so dashboards that use it keep working. Renaming the *file* creates a new card.
+- **Filters are sent too.** Every `{{name}}` in the SQL is sent as a text template tag with an id derived from the name, so the id is the same on every sync and dashboard filter wiring survives it.
 - **Chart settings reset.** `visualization_settings` is sent empty, so custom colors or column formatting set in the UI do not survive a sync. Only the `display` type from `questions.yml` is kept.
 - **Nothing is deleted.** Removing a `.sql` file leaves its card in Metabase. Archive it in the UI by hand.
 - **Only one collection is searched.** If someone moves a synced card to another collection, the next sync cannot find it and creates a new one.
@@ -120,11 +131,11 @@ Things to know about the sync:
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request. It rebuilds a miniature production in a throwaway Postgres:
 
-1. **Lint:** `sqlfluff` on the queries and views, `ruff` on the Python.
-2. **Unit tests** ([`tests/test_sync_questions.py`](tests/test_sync_questions.py)): every query has a header and a chart type, no query mentions `public.`, the Metabase payload has the right shape, and cards are matched by marker.
+1. **Lint:** `sqlfluff` on the queries and views, `ruff` on the Python. `.sqlfluff` uses the placeholder templater so Metabase's `[[ ]]` and `{{filter}}` syntax lints as plain SQL.
+2. **Unit tests** ([`tests/test_sync_questions.py`](tests/test_sync_questions.py), [`tests/test_check_queries.py`](tests/test_check_queries.py)): every query has a header and a chart type, no query mentions `public.`, the Metabase payload has the right shape, cards are matched by marker, and every `{{filter}}` sits inside an optional `[[ ]]` clause.
 3. **Dry-run sync:** every `.sql` file is listed in `questions.yml`.
 4. **Build the database** in production order: [`db/dev_seed.sql`](db/dev_seed.sql) (app schema + fake data), then the views, then the role.
-5. **Run every query as `metabase_ro`** with [`scripts/check_queries.py`](scripts/check_queries.py): each runs in a read-only transaction with the 60 s timeout and is rolled back. A typo, a renamed column or a missing grant fails here. Queries over 5 s are flagged `SLOW` (with the small seed data this mostly catches very bad plans, not real production timings).
+5. **Run every query as `metabase_ro`** with [`scripts/check_queries.py`](scripts/check_queries.py): each runs in a read-only transaction with the 60 s timeout and is rolled back. A typo, a renamed column or a missing grant fails here. A query with a `{{filter}}` runs twice: with its `[[ ]]` clauses removed (no filter picked) and with them kept and each filter set to `'check'`. Queries over 5 s are flagged `SLOW` (with the small seed data this mostly catches very bad plans, not real production timings).
 6. **Prove the guardrail:** CI tries `SELECT email FROM public.customers` as `metabase_ro` and fails the build if it works.
 
 CI is only as good as [`db/dev_seed.sql`](db/dev_seed.sql). It must follow the app's real table definitions; when the app team renames or drops a column, update the seed and the views in the same release.

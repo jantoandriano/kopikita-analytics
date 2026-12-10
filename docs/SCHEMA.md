@@ -80,6 +80,8 @@ flowchart LR
     AO --> MS
     C --> MS
     MS --> RD
+    CF --> CS[customer_segments]
+    AO --> CS
     O --> AO
     I --> AI
     AO --> AI
@@ -243,6 +245,23 @@ Revenue = paying customers × orders per customer × AOV, and how much of the ch
 | `aov_effect_idr` | numeric | Part of the change from average order value. The three effects add up exactly to `revenue_change_idr` |
 
 Do not add city effects to get the company effects: city *changes* add up to the company change, but each driver's company effect also includes the shift of revenue between cities with different AOVs. Read company effects from the `All cities` row.
+
+### `analytics.customer_segments` — one row per customer with at least one paid order, as of today
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `customer_id` | bigint | Customer key. No contact details: look those up in the app admin |
+| `city` | text | Account city (nullable) |
+| `first_paid_order_date_wib`, `last_paid_order_date_wib` | date | First and latest paid order (WIB) |
+| `days_since_last_order` | int | Today (WIB) minus `last_paid_order_date_wib`. Recency |
+| `paid_orders` | bigint | Paid orders ever. Frequency |
+| `lifetime_revenue_idr` | numeric | Sum of `total_idr` of their paid orders. Monetary |
+| `is_high_value` | boolean | Top 20% by lifetime revenue (**High-value customer**) |
+| `segment` | text | **Customer segment**: Champions, Loyal, Returning, New, Needs second order, At risk, Hibernating, Lost |
+| `segment_rank` | int | 1 (Champions) to 8 (Lost), for sorting |
+| `segment_group` | text | Engaged, New, Slipping or Lost: the eight segments rolled up for charts |
+
+A snapshot of today: it cannot say which segment a customer was in last month. Segment movement over time needs monthly snapshots (Stage 2).
 
 ### `analytics.stock_levels` — one row per SKU per warehouse, now
 

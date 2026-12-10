@@ -17,3 +17,6 @@ questions:
   revenue_bridge:          {display: waterfall}
   revenue_drivers_monthly: {display: table}
   revenue_change_by_city:  {display: table}
+  customer_segments:         {display: table}
+  customer_segments_by_city: {display: bar}
+  win_back_list:             {display: table}

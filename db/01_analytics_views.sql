@@ -210,6 +210,81 @@ FROM effects;
 COMMENT ON VIEW analytics.revenue_drivers_monthly IS
 'Monthly revenue split into customers x orders per customer x AOV, with LMDI effects. See METRICS.md.';
 
+-- One row per customer with a paid order: recency, frequency, lifetime revenue and segment,
+-- as of today (WIB). Segment rules are fixed (see METRICS.md), not quintiles.
+CREATE OR REPLACE VIEW analytics.customer_segments AS
+WITH lifetime AS (
+    SELECT
+        customer_id,
+        sum(total_idr) AS lifetime_revenue_idr
+    FROM analytics.orders
+    WHERE is_paid
+    GROUP BY customer_id
+),
+
+scored AS (
+    SELECT
+        c.customer_id,
+        c.city,
+        c.first_paid_order_date_wib,
+        c.last_paid_order_date_wib,
+        (now() AT TIME ZONE 'Asia/Jakarta')::date - c.last_paid_order_date_wib AS days_since_last_order,
+        c.paid_orders,
+        l.lifetime_revenue_idr,
+        percent_rank() OVER (ORDER BY l.lifetime_revenue_idr) >= 0.8 AS is_high_value
+    FROM analytics.customer_first_order AS c
+    INNER JOIN lifetime AS l ON c.customer_id = l.customer_id
+),
+
+segmented AS (
+    SELECT
+        *,
+        CASE
+            WHEN days_since_last_order > 180 THEN 'Lost'
+            WHEN paid_orders >= 3 AND days_since_last_order <= 30 THEN 'Champions'
+            WHEN paid_orders >= 3 AND days_since_last_order <= 90 THEN 'Loyal'
+            WHEN paid_orders = 2 AND days_since_last_order <= 90 THEN 'Returning'
+            WHEN paid_orders = 1 AND days_since_last_order <= 30 THEN 'New'
+            WHEN paid_orders = 1 AND days_since_last_order <= 90 THEN 'Needs second order'
+            WHEN paid_orders >= 2 THEN 'At risk'
+            ELSE 'Hibernating'
+        END AS segment
+    FROM scored
+)
+
+SELECT
+    customer_id,
+    city,
+    first_paid_order_date_wib,
+    last_paid_order_date_wib,
+    days_since_last_order,
+    paid_orders,
+    lifetime_revenue_idr,
+    is_high_value,
+    segment,
+    -- Display order, best to worst.
+    CASE segment
+        WHEN 'Champions' THEN 1
+        WHEN 'Loyal' THEN 2
+        WHEN 'Returning' THEN 3
+        WHEN 'New' THEN 4
+        WHEN 'Needs second order' THEN 5
+        WHEN 'At risk' THEN 6
+        WHEN 'Hibernating' THEN 7
+        ELSE 8
+    END AS segment_rank,
+    -- Four groups for charts, where eight segments are too many to tell apart.
+    CASE
+        WHEN segment IN ('Champions', 'Loyal', 'Returning') THEN 'Engaged'
+        WHEN segment = 'New' THEN 'New'
+        WHEN segment = 'Lost' THEN 'Lost'
+        ELSE 'Slipping'
+    END AS segment_group
+FROM segmented;
+
+COMMENT ON VIEW analytics.customer_segments IS
+'Customer segments as of today. customer_id only: contact details stay in the app admin.';
+
 -- Stock on hand with the agreed low-stock threshold.
 CREATE OR REPLACE VIEW analytics.stock_levels AS
 SELECT

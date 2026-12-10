@@ -59,6 +59,9 @@ def test_city_questions_can_be_filtered_by_city():
         "revenue_bridge",
         "revenue_drivers_monthly",
         "revenue_change_by_city",
+        "customer_segments",
+        "customer_segments_by_city",
+        "win_back_list",
     ):
         assert "city" in template_tags(by_key[key].sql), key
 

@@ -73,8 +73,13 @@ flowchart LR
         DS[daily_sales]
         CF[customer_first_order]
         OD[order_outcomes_daily]
+        MS[monthly_sales_by_city]
+        RD[revenue_drivers_monthly]
         SL[stock_levels]
     end
+    AO --> MS
+    C --> MS
+    MS --> RD
     O --> AO
     I --> AI
     AO --> AI
@@ -205,6 +210,39 @@ Days with no paid orders have no row. For a continuous chart, join to `generate_
 | `cancelled_value_idr` | numeric | Sum of `total_idr` of the cancelled orders |
 
 Status is current, not as of that day: recent days still change as pending orders get paid or cancelled. For a rate over a period, divide sums (`sum(cancelled_orders) / sum(orders_created)`); do not average daily rates.
+
+### `analytics.monthly_sales_by_city` — one row per WIB month and account city with at least one paid order
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `month_start` | date | First day of the WIB month |
+| `city` | text | Customer's account city (nullable) |
+| `paying_customers` | bigint | Distinct customers with a paid order that month. **Paying customers** |
+| `paid_orders` | bigint | Paid orders |
+| `revenue_idr` | numeric | Revenue (paid orders only) |
+
+A customer has one city, so summing `paying_customers` over cities gives the company count. Summing it over months does not (a customer can buy in several months).
+
+### `analytics.revenue_drivers_monthly` — one row per month for the company and for each city
+
+Revenue = paying customers × orders per customer × AOV, and how much of the change versus the previous month each driver explains. See **Revenue drivers** in [METRICS.md](../METRICS.md).
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `month_start` | date | First day of the WIB month. Every month from the first sale on, including months without sales |
+| `city` | text | City, `Unknown` for customers without one, or `All cities` for the company row |
+| `is_company_total` | boolean | True on the `All cities` row |
+| `is_complete_month` | boolean | False for the current month |
+| `paying_customers`, `paid_orders`, `revenue_idr` | | As in `monthly_sales_by_city`; `0` in a month without sales |
+| `orders_per_customer` | numeric | `paid_orders / paying_customers`, 3 decimals |
+| `aov_idr` | numeric | `revenue_idr / paid_orders`, whole rupiah |
+| `prev_revenue_idr` | numeric | Revenue of the previous month. `NULL` in the first month |
+| `revenue_change_idr` | numeric | `revenue_idr - prev_revenue_idr`. `NULL` for the current month |
+| `customers_effect_idr` | numeric | Part of the change from more or fewer paying customers |
+| `frequency_effect_idr` | numeric | Part of the change from orders per customer |
+| `aov_effect_idr` | numeric | Part of the change from average order value. The three effects add up exactly to `revenue_change_idr` |
+
+Do not add city effects to get the company effects: city *changes* add up to the company change, but each driver's company effect also includes the shift of revenue between cities with different AOVs. Read company effects from the `All cities` row.
 
 ### `analytics.stock_levels` — one row per SKU per warehouse, now
 

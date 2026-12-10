@@ -1,0 +1,119 @@
+{
+  "name": "City performance",
+  "description": "Sales and customers per city (customer account city, not delivery city). Built for C-level review.",
+  "width": "fixed",
+  "parameters": [
+    {
+      "slug": "city",
+      "values_query_type": "list",
+      "name": "City",
+      "isMultiSelect": false,
+      "type": "string/=",
+      "sectionId": "string",
+      "values_source_type": "card",
+      "id": "city",
+      "values_source_config": {
+        "value_field": [
+          "field",
+          "City",
+          {
+            "base-type": "type/Text"
+          }
+        ],
+        "card": "city_scorecard"
+      }
+    }
+  ],
+  "dashcards": [
+    {
+      "card": "city_scorecard",
+      "row": 0,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 14,
+      "parameter_mappings": [
+        {
+          "parameter_id": "city",
+          "target": [
+            "variable",
+            [
+              "template-tag",
+              "city"
+            ]
+          ]
+        }
+      ],
+      "visualization_settings": {}
+    },
+    {
+      "card": "city_order_outcomes",
+      "row": 14,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 9,
+      "parameter_mappings": [
+        {
+          "parameter_id": "city",
+          "target": [
+            "variable",
+            [
+              "template-tag",
+              "city"
+            ]
+          ]
+        }
+      ],
+      "visualization_settings": {}
+    },
+    {
+      "card": "city_revenue_monthly",
+      "row": 23,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 9,
+      "parameter_mappings": [
+        {
+          "parameter_id": "city",
+          "target": [
+            "variable",
+            [
+              "template-tag",
+              "city"
+            ]
+          ]
+        }
+      ],
+      "visualization_settings": {
+        "graph.dimensions": [
+          "Month",
+          "City"
+        ],
+        "graph.x_axis.title_text": "Month",
+        "card.title": "Monthly revenue by city (current month partial)",
+        "graph.metrics": [
+          "Revenue (IDR)"
+        ]
+      }
+    },
+    {
+      "card": "new_customers_weekly",
+      "row": 32,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 7,
+      "parameter_mappings": [
+        {
+          "parameter_id": "city",
+          "target": [
+            "variable",
+            [
+              "template-tag",
+              "city"
+            ]
+          ]
+        }
+      ],
+      "visualization_settings": {}
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "name": "Operations",
+  "description": "Day-to-day: stock, what sells, order outcomes by city, and replica health.",
+  "width": "fixed",
+  "parameters": [],
+  "dashcards": [
+    {
+      "card": "ops_replica_lag",
+      "row": 0,
+      "col": 0,
+      "size_x": 6,
+      "size_y": 3,
+      "parameter_mappings": [],
+      "visualization_settings": {}
+    },
+    {
+      "card": "low_stock",
+      "row": 3,
+      "col": 0,
+      "size_x": 12,
+      "size_y": 9,
+      "parameter_mappings": [],
+      "visualization_settings": {}
+    },
+    {
+      "card": "top_products",
+      "row": 3,
+      "col": 12,
+      "size_x": 12,
+      "size_y": 9,
+      "parameter_mappings": [],
+      "visualization_settings": {}
+    },
+    {
+      "card": "city_order_outcomes",
+      "row": 12,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 14,
+      "parameter_mappings": [],
+      "visualization_settings": {}
+    }
+  ]
+}

@@ -167,7 +167,12 @@ def main() -> int:
             print(f"ok  {q.key:<24} {q.name}  ({q.display}, owner {q.owner})")
         return 0
 
-    mb = Metabase(os.environ["METABASE_URL"], os.environ["METABASE_API_KEY"])
+    sync(Metabase(os.environ["METABASE_URL"], os.environ["METABASE_API_KEY"]), config, questions)
+    return 0
+
+
+def sync(mb: Metabase, config: dict, questions: list[Question]) -> None:
+    """Create or update one card per question, matched by its source marker."""
     database_id = mb.database_id(config["database"])
     collection_id = mb.collection_id(config["collection"])
     existing = mb.cards_in(collection_id)
@@ -176,7 +181,6 @@ def main() -> int:
         card_id = find_card_id(existing, q.key)
         new_id = mb.upsert(card_id, card_payload(q, database_id, collection_id))
         print(f"{'updated' if card_id else 'created'}  {q.key} -> card {new_id}")
-    return 0
 
 
 if __name__ == "__main__":

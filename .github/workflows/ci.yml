@@ -36,6 +36,9 @@ jobs:
       - name: Every query is listed and has a valid header
         run: python metabase/sync_questions.py --dry-run
 
+      - name: Every dashboard uses only questions from queries/ and links to known dashboards
+        run: python metabase/dashboards.py import --dry-run
+
       - name: Build the app schema, views and read-only role
         run: |
           psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -f db/dev_seed.sql

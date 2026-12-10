@@ -31,7 +31,7 @@ There are four layers. Each one only talks to the layer next to it.
 | Raw tables | App database, `public` schema | App team | What the app writes. Contains personal data. |
 | Metric views | App database, `analytics` schema | Analyst (this repo) | The single, agreed definition of each metric. No personal data. |
 | Saved questions | `queries/*.sql` → Metabase | Analyst (this repo) | What people see. Only read `analytics.*`. |
-| Dashboards | Metabase | Whoever builds them | Arrange saved questions. Built in the Metabase UI. |
+| Dashboards | Metabase | Whoever builds them | Arrange saved questions. Designed in the Metabase UI, stored in Git as `metabase/dashboards/*.json`. |
 | Executive report | `reports/` → PDF | Analyst (this repo) | Monthly summary for the founders, from the same views. |
 
 Everything is created on the **primary** and copied to the replica by Postgres replication. Nothing in this repo is ever run against the replica directly, because a replica cannot be written to.
@@ -118,7 +118,12 @@ Metabase API (X-API-KEY header)
   4. for each question:
        a card's description contains "source: queries/<file>.sql"?  ──yes──▶ PUT  (update it)
                                                                     ──no───▶ POST (create it)
+  5. dashboards (metabase/dashboards.py import): for each metabase/dashboards/<key>.json,
+       find the dashboard by "source: metabase/dashboards/<key>.json" (or its name), else create
+       it, then replace its layout, filters and text with the file's
 ```
+
+**Dashboards as code.** Dashboards are designed in the Metabase UI, then `make dashboards-export` writes each one in the dashboard collection to `metabase/dashboards/<key>.json`. The JSON has no Metabase ids, so the same file works on any Metabase: a card is named by its query file (`"card": "revenue_bridge"`), a link to another dashboard is written `dashboard://<key>`, and a filter's dropdown source is a query key too. Import resolves those to the ids of the Metabase it talks to. Export refuses a dashboard that uses a question made by hand in the UI: add it as a `.sql` file first, or the dashboard could not be rebuilt from Git. `import --dry-run` (in CI and `make lint`) checks that every card and link exists.
 
 Things to know about the sync:
 
@@ -188,7 +193,7 @@ It only runs against localhost and finishes in about 15 seconds. `--restore-dumm
 
 - **metabase**: listens only on `127.0.0.1:3000`; a reverse proxy in front adds HTTPS and Google sign-in. `MB_ENCRYPTION_SECRET_KEY` encrypts the stored replica password. Reports use the Asia/Jakarta timezone, matching the views.
 - **metabase-db**: Postgres for Metabase's own data (users, dashboards, questions). The default H2 file is avoided because it corrupts easily.
-- **backup**: `pg_dump` of `metabase-db` once a day into `./backups`, keeping 14 days. Copy that folder off the VM; dashboards only exist in this database, not in Git.
+- **backup**: `pg_dump` of `metabase-db` once a day into `./backups`, keeping 14 days. Copy that folder off the VM. Dashboards are also in Git (`metabase/dashboards/`), so `make sync` can rebuild them on an empty Metabase.
 
 ## 8. Monthly executive report
 
@@ -226,7 +231,7 @@ Midtrans settlements and Google Ads spend are not in the app database. The analy
 | Add a new metric | `METRICS.md` first, then a view, then a query, then a golden test with hand-computed answers | Same as above |
 | Expose a new column to Metabase | The view (never a raw-table grant) | Same as above |
 | Change the chart type | `metabase/questions.yml` | Merge (sync runs automatically) |
-| Build or rearrange a dashboard | Metabase UI | Nothing; backups cover it |
+| Build or rearrange a dashboard | Metabase UI | `make dashboards-export`, PR, merge. The next sync keeps it; without the export, the next sync puts the Git version back |
 | Send the monthly report | Nothing | `make report MONTH=YYYY-MM`, review the suggested actions, send the PDF |
 | Change what the report says | `reports/build_exec_report.py` | Rebuild a past month and compare the PDF |
 | Test with realistic data locally | Nothing | `python scripts/load_olist.py <Olist folder>`; `--restore-dummy` to go back |

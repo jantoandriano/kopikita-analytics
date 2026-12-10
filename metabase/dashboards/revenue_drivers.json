@@ -1,0 +1,109 @@
+{
+  "name": "Revenue drivers",
+  "description": "Why revenue changed: paying customers x orders per customer x average order value, split month over month (LMDI, effects add up exactly). Company unless a City is picked.",
+  "width": "fixed",
+  "parameters": [
+    {
+      "slug": "city",
+      "values_query_type": "list",
+      "name": "City",
+      "isMultiSelect": false,
+      "type": "string/=",
+      "sectionId": "string",
+      "values_source_type": "card",
+      "id": "city",
+      "values_source_config": {
+        "value_field": [
+          "field",
+          "City",
+          {
+            "base-type": "type/Text"
+          }
+        ],
+        "card": "city_scorecard"
+      }
+    }
+  ],
+  "dashcards": [
+    {
+      "card": "revenue_bridge",
+      "row": 0,
+      "col": 0,
+      "size_x": 14,
+      "size_y": 9,
+      "parameter_mappings": [
+        {
+          "parameter_id": "city",
+          "target": [
+            "variable",
+            [
+              "template-tag",
+              "city"
+            ]
+          ]
+        }
+      ],
+      "visualization_settings": {
+        "card.title": "Revenue bridge: last complete month"
+      }
+    },
+    {
+      "card": null,
+      "row": 0,
+      "col": 14,
+      "size_x": 10,
+      "size_y": 9,
+      "parameter_mappings": [],
+      "visualization_settings": {
+        "virtual_card": {
+          "name": null,
+          "display": "text",
+          "visualization_settings": {},
+          "dataset_query": {},
+          "archived": false
+        },
+        "text": "**How to read this**\n\nRevenue = **paying customers** × **orders per customer** × **average order value**.\n\nEach month's change versus the month before is split into those three effects. They add up exactly to the change (log-mean / LMDI method), so there is no unexplained remainder.\n\n- Whole company by default; pick a **City** to see one city.\n- Complete months only; the current month is left out.\n- City is the customer's account city."
+      }
+    },
+    {
+      "card": "revenue_drivers_monthly",
+      "row": 9,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 11,
+      "parameter_mappings": [
+        {
+          "parameter_id": "city",
+          "target": [
+            "variable",
+            [
+              "template-tag",
+              "city"
+            ]
+          ]
+        }
+      ],
+      "visualization_settings": {}
+    },
+    {
+      "card": "revenue_change_by_city",
+      "row": 20,
+      "col": 0,
+      "size_x": 24,
+      "size_y": 14,
+      "parameter_mappings": [
+        {
+          "parameter_id": "city",
+          "target": [
+            "variable",
+            [
+              "template-tag",
+              "city"
+            ]
+          ]
+        }
+      ],
+      "visualization_settings": {}
+    }
+  ]
+}

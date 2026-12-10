@@ -2,6 +2,8 @@
 # Name, owner and description come from the header of the .sql file.
 collection: "KopiKita metrics (from Git)"
 database: "App replica"   # the database's name in Metabase Admin > Databases
+# Dashboards in this collection are exported to / imported from metabase/dashboards/*.json.
+dashboard_collection: "Kopikita Dashboard"
 
 questions:
   daily_sales:          {display: line}

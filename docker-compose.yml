@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: localdev
       TZ: UTC
-    ports: ["5432:5432"]
+    ports: ["${APP_DB_PORT:-5432}:5432"]   # set APP_DB_PORT in .env if 5432 is taken
     volumes:
       - ./db/dev_seed.sql:/docker-entrypoint-initdb.d/01_seed.sql:ro
       - ./db/01_analytics_views.sql:/docker-entrypoint-initdb.d/02_views.sql:ro

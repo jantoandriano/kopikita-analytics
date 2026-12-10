@@ -20,9 +20,10 @@ Python 3.11+, dependencies in a venv (`pip install -r requirements.txt`; the PDF
 | Local Postgres (dummy data) + Metabase | `make up` | `docker compose up -d` (`app-db` only: `docker compose up -d app-db`) |
 | Reset local DB (re-runs seed, views, role) | `make down && make up` | `docker compose down -v` then up |
 | Run every query as `metabase_ro` | `make check` | `python scripts/check_queries.py "postgresql://metabase_ro:localdev@localhost:5432/kopikita"` |
+| Data tests (invariants + golden fixtures in a scratch DB) | `make datatest` | `python scripts/run_data_tests.py --ro-dsn "postgresql://metabase_ro:localdev@localhost:5432/kopikita" --admin-dsn "postgresql://app:localdev@localhost:5432/kopikita"` |
 | Unit tests | `make test` | `pytest -q` |
 | Single test | | `pytest tests/test_sync_questions.py::test_payload_is_a_native_question -q` |
-| Lint (same as CI) | `make lint` | `sqlfluff lint queries db/01_analytics_views.sql`, `ruff check .`, `ruff format --check .`, `python metabase/sync_questions.py --dry-run` |
+| Lint (same as CI) | `make lint` | `sqlfluff lint queries db/01_analytics_views.sql tests/sql`, `ruff check .`, `ruff format --check .`, `python metabase/sync_questions.py --dry-run` |
 | Push questions to Metabase | `make sync` | `python metabase/sync_questions.py` (needs `METABASE_URL`, `METABASE_API_KEY`) |
 | Load realistic data (Olist, local only) | | `python scripts/load_olist.py <folder with Olist CSVs>`; back to dummy data: `--restore-dummy` |
 | Monthly executive PDF | `make report MONTH=2026-11` | `python reports/build_exec_report.py --month 2026-11 [--dsn ...]` → `reports/out/` |
@@ -59,6 +60,7 @@ public.* (app tables, PII, owned by app team)
 - Never expose `email`, `phone` or `address_line` in a view.
 - Do not raise the 60 s statement timeout to fix a slow query; add a date filter or ask for an index on the primary.
 - Avoid the orders × order_items fan-out: sum `orders.total_idr` and item lines in separate subqueries.
+- A new or changed metric view gets data tests in `tests/sql/`: an invariant if a rule must hold on any data, and a golden test whose expected numbers were computed independently (by hand or in Python), never copied from the view's own output. Each test file starts with `-- test:` and returns rows only on failure; fixture dates are relative to today.
 
 ## Tooling notes
 

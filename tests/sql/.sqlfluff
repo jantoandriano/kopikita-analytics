@@ -1,0 +1,5 @@
+[sqlfluff]
+# Same as the root config, plus two rules that fight the expected-vs-actual pattern of data tests:
+# later EXCEPT branches reuse the first branch's column names (AL03), and AM07 cannot count the
+# columns behind `SELECT *` from a CTE.
+exclude_rules = RF05, RF06, AM04, AM06, ST06, ST09, AL03, AM07

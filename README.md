@@ -19,6 +19,7 @@ New here? [`HOW_IT_WORKS.md`](HOW_IT_WORKS.md) explains the moving parts, and [`
 2. **One definition per metric.** Revenue, active customer and the rest are defined once in [`METRICS.md`](METRICS.md) and implemented once as views in the `analytics` schema. Every saved question reads those views, never raw tables.
 3. **Queries live in Git.** Every Metabase question comes from a `.sql` file in `queries/`. `make sync` pushes them to Metabase, so a change is reviewed in a pull request and can be rolled back.
 4. **CI runs every query.** Each pull request starts a Postgres with the app schema, creates the views and runs every query. A typo or a renamed column fails in CI, not on the CEO's dashboard.
+5. **CI checks the numbers, not just the SQL.** Data tests in `tests/sql/` assert invariants (driver effects add up to the change, cities add up to the company) and compare the views with hand-computed answers on tiny fixtures. A wrong formula fails in CI even when every query still runs.
 
 ## Where this fits in the data engineering lifecycle
 

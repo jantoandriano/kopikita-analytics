@@ -139,7 +139,10 @@ Things to know about the sync:
 3. **Dry-run sync:** every `.sql` file is listed in `questions.yml`.
 4. **Build the database** in production order: [`db/dev_seed.sql`](db/dev_seed.sql) (app schema + fake data), then the views, then the role.
 5. **Run every query as `metabase_ro`** with [`scripts/check_queries.py`](scripts/check_queries.py): each runs in a read-only transaction with the 60 s timeout and is rolled back. A typo, a renamed column or a missing grant fails here. A query with a `{{filter}}` runs twice: with its `[[ ]]` clauses removed (no filter picked) and with them kept and each filter set to `'check'`. Queries over 5 s are flagged `SLOW` (with the small seed data this mostly catches very bad plans, not real production timings).
-6. **Prove the guardrail:** CI tries `SELECT email FROM public.customers` as `metabase_ro` and fails the build if it works.
+6. **Data tests** with [`scripts/run_data_tests.py`](scripts/run_data_tests.py): step 5 proves every query *runs*; these prove the numbers are *right*. Each test in [`tests/sql/`](tests/sql/) is a query that returns no rows when the data is right, run as `metabase_ro` in a read-only transaction:
+   - **Invariants** (`tests/sql/invariants/`) hold on any data: revenue-driver effects add up exactly to the change, cities add up to the company, monthly revenue matches `daily_sales`, `daily_sales` matches the paid orders, every paying customer has exactly one segment, no view exposes email, phone or address.
+   - **Golden tests** (`tests/sql/golden/<scenario>/`) load a tiny `fixture.sql` with hand-computed answers into a scratch database (`<db>_golden`, created and dropped by the script) and compare the views with them: LMDI effects per driver, the WIB date of an order at 00:30, no fan-out from item lines, every segment boundary (30 vs 31 days, 180 vs 181). Fixture dates are relative to today, so the expected numbers never go stale. Invariants cannot catch a wrong formula whose parts still add up (dropping the frequency effect, for example, moves it into the AOV effect); golden tests can.
+7. **Prove the guardrail:** CI tries `SELECT email FROM public.customers` as `metabase_ro` and fails the build if it works.
 
 CI is only as good as [`db/dev_seed.sql`](db/dev_seed.sql). It must follow the app's real table definitions; when the app team renames or drops a column, update the seed and the views in the same release.
 
@@ -219,8 +222,8 @@ Midtrans settlements and Google Ads spend are not in the app database. The analy
 | --- | --- | --- |
 | Add a dashboard question | New `queries/<name>.sql` + entry in `metabase/questions.yml` | `make check`, PR, merge (sync runs automatically) |
 | Fix a question's SQL or title | The `.sql` file | Same as above |
-| Change how a metric is calculated | `METRICS.md` + the view in `db/01_analytics_views.sql`, same PR, owner approves | App team ships the view as a migration on the primary |
-| Add a new metric | `METRICS.md` first, then a view, then a query | Same as above |
+| Change how a metric is calculated | `METRICS.md` + the view in `db/01_analytics_views.sql`, same PR, owner approves | `make datatest`; update the golden test's expected numbers only if the definition changed on purpose. App team ships the view as a migration on the primary |
+| Add a new metric | `METRICS.md` first, then a view, then a query, then a golden test with hand-computed answers | Same as above |
 | Expose a new column to Metabase | The view (never a raw-table grant) | Same as above |
 | Change the chart type | `metabase/questions.yml` | Merge (sync runs automatically) |
 | Build or rearrange a dashboard | Metabase UI | Nothing; backups cover it |

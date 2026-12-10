@@ -27,7 +27,7 @@ jobs:
 
       - name: Lint SQL and Python
         run: |
-          sqlfluff lint queries db/01_analytics_views.sql
+          sqlfluff lint queries db/01_analytics_views.sql tests/sql
           ruff check . && ruff format --check .
 
       - name: Unit tests
@@ -44,6 +44,12 @@ jobs:
 
       - name: Run every query as metabase_ro
         run: python scripts/check_queries.py "postgresql://metabase_ro:ci@localhost:5432/kopikita"
+
+      - name: Data tests (invariants on the seed, golden fixtures in a scratch database)
+        run: >-
+          python scripts/run_data_tests.py
+          --ro-dsn "postgresql://metabase_ro:ci@localhost:5432/kopikita"
+          --admin-dsn "$ADMIN_DSN"
 
       - name: metabase_ro cannot read raw tables
         run: |

@@ -15,6 +15,7 @@ import argparse
 import os
 import re
 import sys
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +25,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = re.compile(r"^--\s*(name|owner|answers|metric|note):\s*(.+)$")
 MARKER = "source: queries/{}.sql"
+TAG = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 
 
 @dataclass
@@ -67,6 +69,22 @@ def parse_query_file(path: Path, display: str = "table") -> Question:
     )
 
 
+def template_tags(sql: str) -> dict[str, dict]:
+    """Each `{{name}}` in the SQL becomes a text filter a dashboard can wire to.
+
+    Ids are derived from the name, so they are identical on every sync.
+    """
+    return {
+        name: {
+            "id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"kopikita-analytics/filter/{name}")),
+            "name": name,
+            "display-name": name.replace("_", " ").capitalize(),
+            "type": "text",
+        }
+        for name in dict.fromkeys(TAG.findall(sql))
+    }
+
+
 def card_payload(q: Question, database_id: int, collection_id: int) -> dict:
     return {
         "name": q.name,
@@ -77,7 +95,7 @@ def card_payload(q: Question, database_id: int, collection_id: int) -> dict:
         "dataset_query": {
             "type": "native",
             "database": database_id,
-            "native": {"query": q.sql},
+            "native": {"query": q.sql, "template-tags": template_tags(q.sql)},
         },
     }
 

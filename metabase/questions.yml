@@ -11,3 +11,6 @@ questions:
   customer_health:      {display: table}
   low_stock:            {display: table}
   ops_replica_lag:      {display: scalar}
+  city_scorecard:       {display: table}
+  city_revenue_monthly: {display: line}
+  city_order_outcomes:  {display: table}

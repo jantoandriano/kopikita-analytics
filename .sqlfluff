@@ -1,9 +1,14 @@
 [sqlfluff]
 dialect = postgres
-templater = raw
+templater = placeholder
 max_line_length = 120
 # Column aliases with spaces ("Revenue (IDR)") are deliberate: they are Metabase labels.
 exclude_rules = RF05, RF06, AM04, AM06, ST06, ST09
+
+# Metabase filter syntax in queries/: [[ optional clause ]] and {{filter}}.
+# For linting, the brackets disappear and each filter becomes a number literal.
+[sqlfluff:templater:placeholder]
+param_regex = \[\[(?P<param_name>)|(?P<param_name>)\]\]|\{\{\s*\w+\s*\}\}
 
 [sqlfluff:rules:capitalisation.keywords]
 capitalisation_policy = upper

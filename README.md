@@ -20,6 +20,42 @@ New here? [`HOW_IT_WORKS.md`](HOW_IT_WORKS.md) explains the moving parts, and [`
 3. **Queries live in Git.** Every Metabase question comes from a `.sql` file in `queries/`. `make sync` pushes them to Metabase, so a change is reviewed in a pull request and can be rolled back.
 4. **CI runs every query.** Each pull request starts a Postgres with the app schema, creates the views and runs every query. A typo or a renamed column fails in CI, not on the CEO's dashboard.
 
+## Where this fits in the data engineering lifecycle
+
+The data engineering lifecycle (from *Fundamentals of Data Engineering*, Reis & Housley) has five stages: generation, ingestion, storage, transformation and serving. Stage 1 keeps the first three as thin as possible, so the effort goes into transformation and serving.
+
+```
+Generation ──▶ Ingestion ──▶ Storage ──▶ Transformation ──▶ Serving
+ app writes    replication    replica     analytics views    Metabase, PDF
+```
+
+| Stage | How Stage 1 does it | Where |
+| --- | --- | --- |
+| **Generation** | The app's Postgres (`public.*`, owned by the app team), plus Midtrans and Google Ads outside it | `db/dev_seed.sql` mirrors the app schema; `scripts/load_olist.py` loads realistic test data |
+| **Ingestion** | Postgres streaming replication copies the app database to the replica with no code. Midtrans and Google Ads are exported by hand every Monday | Infrastructure (no code); `manual_exports/` |
+| **Storage** | The read replica is the only store. Views store no data. Metabase keeps its own metadata in its own Postgres | `docker-compose.yml`, `metabase/docker-compose.yml` |
+| **Transformation** | Views compute every metric at query time. `analytics.orders` defines the paid flag and the WIB date for everything else | `db/01_analytics_views.sql`, `METRICS.md` |
+| **Serving** | Saved Metabase questions, dashboards built in the Metabase UI, and the monthly PDF | `queries/`, `metabase/questions.yml`, `metabase/sync_questions.py`, `reports/` |
+
+Some concerns span every stage. The book calls them "undercurrents":
+
+| Undercurrent | Where |
+| --- | --- |
+| **Security** | `db/02_readonly_role.sql`: read-only, views only, 60 s timeout, 10 connections. Views leave out personal data. CI checks that `metabase_ro` cannot read `public.customers` |
+| **Data management** | `METRICS.md`, `docs/SCHEMA.md`, query headers (`-- name / owner / answers`), monthly revenue reconciliation |
+| **DataOps** | `.github/workflows/ci.yml`, `scripts/check_queries.py`, `tests/`, the replica lag question, `docs/runbook.md` |
+| **Orchestration** | Minimal: `make` targets and the manual `sync` workflow. Nothing runs in batches, so nothing needs a scheduler |
+| **Architecture** | `HOW_IT_WORKS.md`, plus the Stage 2 signals in `docs/runbook.md` |
+
+**Why a replica?** It keeps analytics load away from the primary, so a heavy query can never slow down checkout. The primary does not have to be overloaded for this to matter; one bad dashboard during a promo is enough.
+
+**What Stage 2 changes.** A warehouse arrives when the replica cannot hold or serve the data: other sources must be joined (ads, payments, POS, food delivery), history is needed that the app overwrites, or queries outgrow the replica. A warehouse always comes with pipelines:
+
+- **App database:** batch extracts from the replica, or change data capture (CDC), which usually reads from the primary.
+- **External sources** (Google Ads, Midtrans, POS, GoFood/GrabFood): pulled from their API, webhooks or exports straight into the warehouse's raw tables. A replica only applies to databases we own.
+- **Transformation:** the views become dbt models.
+- **Unchanged:** `METRICS.md` definitions, the questions in `queries/` and the sync script stay the same.
+
 ## What is in here
 
 | Path | What it is |

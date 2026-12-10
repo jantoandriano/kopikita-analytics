@@ -62,6 +62,25 @@ GROUP BY c.id, c.city, c.created_at;
 COMMENT ON VIEW analytics.customer_first_order IS
 'No email, phone or address: personal data stays out of Metabase.';
 
+-- Orders created per WIB day and account city, split by their current status.
+-- Rates over a period are ratios of sums (e.g. sum(cancelled_orders) / sum(orders_created)).
+CREATE OR REPLACE VIEW analytics.order_outcomes_daily AS
+SELECT
+    o.order_date_wib,
+    c.city,
+    count(*) AS orders_created,
+    count(*) FILTER (WHERE o.is_paid) AS paid_orders,
+    count(*) FILTER (WHERE o.order_status = 'pending') AS pending_orders,
+    count(*) FILTER (WHERE o.order_status = 'cancelled') AS cancelled_orders,
+    count(*) FILTER (WHERE o.order_status = 'refunded') AS refunded_orders,
+    coalesce(sum(o.total_idr) FILTER (WHERE o.order_status = 'cancelled'), 0) AS cancelled_value_idr
+FROM analytics.orders AS o
+LEFT JOIN public.customers AS c ON o.customer_id = c.id
+GROUP BY o.order_date_wib, c.city;
+
+COMMENT ON VIEW analytics.order_outcomes_daily IS
+'Order outcomes by WIB day and account city. Status is current, so recent days still move.';
+
 -- Stock on hand with the agreed low-stock threshold.
 CREATE OR REPLACE VIEW analytics.stock_levels AS
 SELECT

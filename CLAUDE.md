@@ -46,6 +46,7 @@ public.* (app tables, PII, owned by app team)
 ### Saved questions and sync
 
 - Each `queries/<key>.sql` starts with a header: `-- name:`, `-- owner:`, `-- answers:` (required), `-- metric:`, `-- note:` (optional). Header parsing stops at the first non-comment line.
+- Dashboard filters use Metabase syntax, always optional: `[[AND coalesce(city, 'Unknown') = {{city}}]]`. Sync sends each `{{name}}` as a text template tag; `check_queries.py` runs such queries with and without the filter; a test fails if a `{{tag}}` is outside `[[ ]]`.
 - Every query file must also be listed in `metabase/questions.yml` with its `display` type, or sync and CI fail.
 - Queries must not mention `public.` (enforced by `tests/test_sync_questions.py`). Column aliases with spaces like `"Revenue (IDR)"` are deliberate Metabase labels; sqlfluff rules for them are disabled in `.sqlfluff`.
 - `sync_questions.py` matches cards by the marker `source: queries/<key>.sql` in the card description, only inside the configured collection. Git wins: name, SQL, display and (empty) visualization settings are overwritten on every sync. Renaming a file creates a new card; deleting a file does not delete its card. Dashboards are not managed by Git.

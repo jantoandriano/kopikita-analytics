@@ -12,6 +12,7 @@ All dates are in **WIB (Asia/Jakarta)**. All money is in **IDR**, including tax,
 | **New customer** | A customer whose first paid order falls in the period. Sign-ups without a paid order do not count. | `analytics.customer_first_order` | Marketing |
 | **Active customer (30d)** | A customer with at least one paid order in the last 30 days. | `analytics.customer_first_order` + `analytics.orders` | Marketing |
 | **Repeat customer** | A customer with 2 or more paid orders, ever. | `analytics.customer_first_order` | Marketing |
+| **Cancellation rate** | Orders created in the period whose status is now `cancelled` ÷ all orders created in the period (any status). Pending and refunded shares are computed the same way. Status is current, so the latest days still move as pending orders get paid or cancelled. | `analytics.order_outcomes_daily` | Founder (ops) |
 | **Units sold** | Sum of `quantity` on order items of paid orders. | `analytics.order_items` | Ops |
 | **Low stock** | A SKU in a warehouse with fewer than 20 units on hand. | `analytics.stock_levels` | Ops |
 

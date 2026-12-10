@@ -72,6 +72,7 @@ flowchart LR
         AI[order_items]
         DS[daily_sales]
         CF[customer_first_order]
+        OD[order_outcomes_daily]
         SL[stock_levels]
     end
     O --> AO
@@ -80,6 +81,8 @@ flowchart LR
     AO --> DS
     C --> CF
     AO --> CF
+    AO --> OD
+    C --> OD
     S --> SL
 ```
 
@@ -187,6 +190,21 @@ Days with no paid orders have no row. For a continuous chart, join to `generate_
 | `paid_orders` | bigint | Paid orders ever. `0` if never paid. `>= 2` means **Repeat customer** |
 
 `last_paid_order_date_wib` and `paid_orders` describe today, not a past month. For "active as of the end of October", count from `analytics.orders` with a date filter instead.
+
+### `analytics.order_outcomes_daily` — one row per WIB day and account city that has at least one order
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `order_date_wib` | date | Day the orders were created |
+| `city` | text | Customer's account city (nullable) |
+| `orders_created` | bigint | All orders created that day, any status |
+| `paid_orders` | bigint | Of those, now `paid` |
+| `pending_orders` | bigint | Of those, now `pending` |
+| `cancelled_orders` | bigint | Of those, now `cancelled`. Drives **Cancellation rate** |
+| `refunded_orders` | bigint | Of those, now `refunded` |
+| `cancelled_value_idr` | numeric | Sum of `total_idr` of the cancelled orders |
+
+Status is current, not as of that day: recent days still change as pending orders get paid or cancelled. For a rate over a period, divide sums (`sum(cancelled_orders) / sum(orders_created)`); do not average daily rates.
 
 ### `analytics.stock_levels` — one row per SKU per warehouse, now
 

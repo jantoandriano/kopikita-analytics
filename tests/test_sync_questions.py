@@ -1,7 +1,13 @@
 from pathlib import Path
 
 import pytest
-from sync_questions import card_payload, find_card_id, load_questions, parse_query_file
+from sync_questions import (
+    card_payload,
+    find_card_id,
+    load_questions,
+    parse_query_file,
+    template_tags,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,10 +32,28 @@ def test_payload_is_a_native_question():
     assert payload["dataset_query"] == {
         "type": "native",
         "database": 2,
-        "native": {"query": q.sql},
+        "native": {"query": q.sql, "template-tags": {}},
     }
     assert payload["display"] == "line"
     assert payload["collection_id"] == 7
+
+
+def test_filters_become_optional_text_tags_with_stable_ids():
+    sql = "SELECT 1 WHERE TRUE [[AND a = {{city}}]] [[AND b = {{ city }}]]"
+    tags = template_tags(sql)
+    assert list(tags) == ["city"]
+    assert tags["city"]["type"] == "text"
+    assert tags["city"]["name"] == "city"
+    assert tags["city"]["display-name"] == "City"
+    # Same id on every sync, so dashboard filter wiring survives.
+    assert tags["city"]["id"] == template_tags(sql)["city"]["id"]
+
+
+def test_city_questions_can_be_filtered_by_city():
+    _, questions = load_questions()
+    by_key = {q.key: q for q in questions}
+    for key in ("city_scorecard", "city_revenue_monthly", "city_order_outcomes"):
+        assert "city" in template_tags(by_key[key].sql), key
 
 
 def test_existing_card_is_found_by_marker_not_name():

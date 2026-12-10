@@ -44,6 +44,7 @@ Everything is created on the **primary** and copied to the replica by Postgres r
 public.orders ──▶ analytics.orders ──┬──▶ analytics.daily_sales          (revenue, paid orders, AOV)
                   (is_paid,          ├──▶ analytics.order_items          (units sold, paid orders only)
                    order_date_wib)   ├──▶ analytics.customer_first_order (new / active / repeat customers)
+                                     │      └──▶ analytics.customer_segments (RFM segment per customer, today)
                                      ├──▶ analytics.order_outcomes_daily (paid / pending / cancelled per city)
                                      └──▶ analytics.monthly_sales_by_city ──▶ analytics.revenue_drivers_monthly
                                           (paying customers per month)        (customers × frequency × AOV, LMDI)

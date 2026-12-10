@@ -20,3 +20,4 @@ questions:
   customer_segments:         {display: table}
   customer_segments_by_city: {display: bar}
   win_back_list:             {display: table}
+  exec_kpis_monthly:         {display: smartscalar}

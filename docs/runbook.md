@@ -34,4 +34,4 @@ Stage 1 is done when any of these happen **every week**, not once:
 - Queries hit the 60 s timeout even with good filters, or the replica falls behind during promos.
 - More than one or two people write SQL, and reviewing it in this repo becomes a bottleneck.
 
-Stage 2 keeps everything here: the metric definitions become dbt models, and the saved questions point at the warehouse instead of the replica.
+Stage 2 keeps everything here: the metric definitions become dbt models, and the saved questions point at the warehouse instead of the replica. The design is in [`stage2_gcp.md`](stage2_gcp.md).

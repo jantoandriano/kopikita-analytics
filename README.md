@@ -72,7 +72,7 @@ The code is under the [MIT License](LICENSE). The Olist data is not in this repo
 The rest of this README is the operating manual: the rules, where the pieces live, and how to run and deploy them.
 
 ```
-App Postgres (primary) ──streaming replication──▶ Read replica ──┬──▶ Metabase ──▶ dashboards + daily email
+App Postgres (primary) ──streaming replication──▶ Read replica ──┬──▶ Metabase ──▶ dashboards
           ▲                                             ▲        └──▶ reports/ ──▶ monthly executive PDF
    analytics.* views                           read-only role `metabase_ro`
    (one definition per metric)                 (60 s statement timeout)

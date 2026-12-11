@@ -12,7 +12,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import calendar
 import io
 import os
 import sys
@@ -74,36 +73,21 @@ DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sun
 
 
 @dataclass
-class Period:
-    orders: int
-    revenue: float
-
-    @property
-    def aov(self) -> float:
-        return self.revenue / self.orders if self.orders else 0.0
-
-
-@dataclass
 class ReportData:
     prev_start: date
     start: date
     end: date
     as_of: date
-    cur: Period
-    prev: Period
-    new_cur: int
-    new_prev: int
-    buyers: int
-    repeat: int
-    active_30d: int
-    status: list[dict]
-    products: list[dict]
-    cities: list[dict]
-    dow: dict[int, float]
-    daily: list[tuple[date, float]]
-    mtd: Period | None
-    mtd_days: int
-    low_stock: list[dict]
+    kpi: dict  # exec_kpis_monthly, the report month
+    kpi_prev: dict | None  # exec_kpis_monthly, the month before (None for the first month)
+    health: dict  # customer_health_monthly, as of the month's last day
+    status: list[dict]  # order_status_monthly
+    products: list[dict]  # product_sales_monthly, best seller first
+    cities: list[dict]  # revenue_drivers_monthly city rows, biggest first
+    weekdays: dict[int, dict]  # weekday_sales_monthly by ISO weekday (1 = Monday)
+    daily: list[dict]  # daily_revenue_trend, previous and report month
+    pace: dict | None  # revenue_drivers_monthly, the month in progress right after the report month
+    low_stock: list[dict]  # stock_outlook, low-stock rows, the ones that run out first on top
 
 
 def add_months(d: date, n: int) -> date:
@@ -111,142 +95,107 @@ def add_months(d: date, n: int) -> date:
     return date(d.year + years, month0 + 1, 1)
 
 
+def num(x) -> float | None:
+    """Database numbers (Decimal) as float; None stays None."""
+    return None if x is None else float(x)
+
+
 def fetch(dsn: str, start: date) -> ReportData:
+    """Every number comes from an analytics view; these queries only select and filter, so the
+    report shows the same numbers as Metabase and any other BI tool (docs/bi_tools.md)."""
     end, prev_start = add_months(start, 1), add_months(start, -1)
     p = {"prev": prev_start, "start": start, "end": end}
 
     with psycopg.connect(dsn, row_factory=dict_row) as conn, conn.cursor() as cur:
 
-        def rows(sql: str, **extra) -> list[dict]:
-            cur.execute(sql, {**p, **extra})
+        def rows(sql: str) -> list[dict]:
+            cur.execute(sql, p)
             return cur.fetchall()
 
+        kpis = {
+            r["month_start"]: r
+            for r in rows(
+                """SELECT * FROM analytics.exec_kpis_monthly
+                   WHERE month_start IN (%(prev)s, %(start)s)"""
+            )
+        }
+        if start not in kpis:
+            raise SystemExit(
+                f"{start:%Y-%m} is not a complete month with sales, so there is nothing to report."
+            )
+
         as_of = rows("SELECT max(order_date_wib) AS d FROM analytics.orders")[0]["d"]
-        if as_of is None or as_of < start:
-            raise SystemExit(f"No orders on or after {start}; nothing to report.")
-
-        def period(a: date, b: date) -> Period:
-            r = rows(
-                """SELECT coalesce(sum(paid_orders), 0) AS o, coalesce(sum(revenue_idr), 0) AS r
-                   FROM analytics.daily_sales
-                   WHERE order_date_wib >= %(a)s::date AND order_date_wib < %(b)s::date""",
-                a=a,
-                b=b,
-            )[0]
-            return Period(int(r["o"]), float(r["r"]))
-
-        def new_customers(a: date, b: date) -> int:
-            return rows(
-                """SELECT count(*) AS n FROM analytics.customer_first_order
-                   WHERE first_paid_order_date_wib >= %(a)s::date
-                     AND first_paid_order_date_wib < %(b)s::date""",
-                a=a,
-                b=b,
-            )[0]["n"]
-
-        loyalty = rows(
-            """SELECT count(*) AS buyers,
-                      count(*) FILTER (WHERE n >= 2) AS repeat,
-                      count(*) FILTER (WHERE last_d >= %(end)s::date - 30) AS active_30d
-               FROM (SELECT customer_id, count(*) AS n, max(order_date_wib) AS last_d
-                     FROM analytics.orders
-                     WHERE is_paid AND order_date_wib < %(end)s::date
-                     GROUP BY customer_id) AS c"""
-        )[0]
-
-        status = rows(
-            """SELECT order_status, count(*) AS orders, sum(total_idr) AS value
-               FROM analytics.orders
-               WHERE order_date_wib >= %(start)s::date AND order_date_wib < %(end)s::date
-               GROUP BY order_status ORDER BY orders DESC"""
+        pace = rows(
+            """SELECT revenue_idr, paid_orders, days_elapsed, projected_revenue_idr,
+                      projected_growth_pct
+               FROM analytics.revenue_drivers_monthly
+               WHERE is_company_total AND NOT is_complete_month AND month_start = %(end)s"""
         )
-        products = rows(
-            """SELECT sku,
-                      coalesce(sum(quantity) FILTER (WHERE cur), 0) AS units,
-                      coalesce(sum(line_total_idr) FILTER (WHERE cur), 0) AS revenue,
-                      coalesce(sum(line_total_idr) FILTER (WHERE NOT cur), 0) AS prev_revenue
-               FROM (SELECT *, order_date_wib >= %(start)s::date AS cur
-                     FROM analytics.order_items
-                     WHERE is_paid AND order_date_wib >= %(prev)s::date
-                       AND order_date_wib < %(end)s::date) AS i
-               GROUP BY sku ORDER BY revenue DESC"""
-        )
-        cities = rows(
-            """SELECT coalesce(c.city, 'Unknown') AS city,
-                      coalesce(sum(o.total_idr) FILTER (WHERE o.order_date_wib >= %(start)s::date),
-                               0) AS revenue,
-                      coalesce(sum(o.total_idr) FILTER (WHERE o.order_date_wib < %(start)s::date),
-                               0) AS prev_revenue
-               FROM analytics.orders AS o
-               INNER JOIN analytics.customer_first_order AS c ON o.customer_id = c.customer_id
-               WHERE o.is_paid AND o.order_date_wib >= %(prev)s::date
-                 AND o.order_date_wib < %(end)s::date
-               GROUP BY 1 ORDER BY revenue DESC"""
-        )
-        dow = rows(
-            """SELECT extract(ISODOW FROM order_date_wib)::int AS dow, avg(revenue_idr) AS avg
-               FROM analytics.daily_sales
-               WHERE order_date_wib >= %(start)s::date AND order_date_wib < %(end)s::date
-               GROUP BY 1"""
-        )
-        daily = rows(
-            """SELECT order_date_wib AS d, revenue_idr AS r FROM analytics.daily_sales
-               WHERE order_date_wib >= %(chart)s::date AND order_date_wib < %(end)s::date
-               ORDER BY 1""",
-            chart=add_months(start, -2),
-        )
-        low = rows(
-            """SELECT s.warehouse_id, s.sku, s.on_hand,
-                      coalesce(v.units, 0) / 30.0 AS per_day
-               FROM analytics.stock_levels AS s
-               LEFT JOIN (SELECT sku, sum(quantity) AS units FROM analytics.order_items
-                          WHERE is_paid AND order_date_wib > %(as_of)s::date - 30
-                          GROUP BY sku) AS v ON s.sku = v.sku
-               WHERE s.is_low_stock ORDER BY s.on_hand""",
-            as_of=as_of,
-        )
-
-        mtd, mtd_days = None, 0
-        if as_of >= end:
-            mtd, mtd_days = period(end, as_of + timedelta(days=1)), (as_of - end).days + 1
-
         return ReportData(
             prev_start=prev_start,
             start=start,
             end=end,
             as_of=as_of,
-            cur=period(start, end),
-            prev=period(prev_start, start),
-            new_cur=new_customers(start, end),
-            new_prev=new_customers(prev_start, start),
-            buyers=loyalty["buyers"],
-            repeat=loyalty["repeat"],
-            active_30d=loyalty["active_30d"],
-            status=status,
-            products=products,
-            cities=cities,
-            dow={r["dow"]: float(r["avg"]) for r in dow},
-            daily=[(r["d"], float(r["r"])) for r in daily],
-            mtd=mtd,
-            mtd_days=mtd_days,
-            low_stock=low,
+            kpi=kpis[start],
+            kpi_prev=kpis.get(prev_start),
+            health=rows(
+                """SELECT * FROM analytics.customer_health_monthly
+                   WHERE month_start = %(start)s"""
+            )[0],
+            status=rows(
+                """SELECT order_status, orders, value_idr, share_pct
+                   FROM analytics.order_status_monthly
+                   WHERE month_start = %(start)s
+                   ORDER BY orders DESC"""
+            ),
+            products=rows(
+                """SELECT sku, units, revenue_idr, prev_revenue_idr, revenue_change_pct,
+                          revenue_share_pct
+                   FROM analytics.product_sales_monthly
+                   WHERE month_start = %(start)s
+                   ORDER BY revenue_idr DESC, sku"""
+            ),
+            cities=rows(
+                """SELECT city, revenue_idr, prev_revenue_idr, revenue_growth_pct
+                   FROM analytics.revenue_drivers_monthly
+                   WHERE NOT is_company_total AND month_start = %(start)s
+                   ORDER BY revenue_idr DESC, city"""
+            ),
+            weekdays={
+                r["iso_weekday"]: r
+                for r in rows(
+                    """SELECT iso_weekday, avg_daily_revenue_idr, pct_above_weakest_day
+                       FROM analytics.weekday_sales_monthly
+                       WHERE month_start = %(start)s"""
+                )
+            },
+            daily=rows(
+                """SELECT order_date_wib, revenue_idr, revenue_7d_avg_idr
+                   FROM analytics.daily_revenue_trend
+                   WHERE order_date_wib >= %(prev)s AND order_date_wib < %(end)s
+                   ORDER BY order_date_wib"""
+            ),
+            pace=pace[0] if pace else None,
+            low_stock=rows(
+                """SELECT warehouse_id, sku, on_hand, units_per_day, days_left
+                   FROM analytics.stock_outlook
+                   WHERE is_low_stock
+                   ORDER BY days_left NULLS LAST, units_per_day DESC, warehouse_id, sku"""
+            ),
         )
 
 
 # --------------------------------------------------------------------------- wording
 
 
-def change(cur: float, prev: float) -> float | None:
-    return None if not prev else (cur - prev) / prev * 100
+def pct(p) -> str:
+    return "n/a" if p is None else f"{float(p):+.1f}%"
 
 
-def pct(p: float | None) -> str:
-    return "n/a" if p is None else f"{p:+.1f}%"
-
-
-def trend(p: float | None) -> str:
+def trend(p) -> str:
     if p is None:
         return "with no earlier month to compare"
+    p = float(p)
     if abs(p) < 1:
         return f"flat ({p:+.1f}%)"
     return f"{'up' if p > 0 else 'down'} {abs(p):.1f}%"
@@ -263,9 +212,9 @@ def idr(x: float) -> str:
     return f"IDR {x:,.0f}"
 
 
-def vs_prev(row: dict) -> str:
+def vs_prev(row: dict, change_col: str) -> str:
     """Change vs the previous month for a chart label; 'new' if it had no sales then."""
-    return pct(change(row["revenue"], row["prev_revenue"])) if row["prev_revenue"] else "new"
+    return pct(row[change_col]) if row["prev_revenue_idr"] else "new"
 
 
 def sku_name(sku: str) -> str:
@@ -274,149 +223,142 @@ def sku_name(sku: str) -> str:
 
 def headlines(r: ReportData) -> list[str]:
     m, pm = r.start.strftime("%B"), r.prev_start.strftime("%B")
+    k, h = r.kpi, r.health
     out = [
-        f"<b>Revenue was {idr(r.cur.revenue)}</b>, {trend(change(r.cur.revenue, r.prev.revenue))}"
-        f" on {pm}, from {r.cur.orders:,} paid orders"
-        f" ({pct(change(r.cur.orders, r.prev.orders))}). Average order value was"
-        f" {idr(r.cur.aov)} ({pct(change(r.cur.aov, r.prev.aov))})."
+        f"<b>Revenue was {idr(k['revenue_idr'])}</b>, {trend(k['revenue_change_pct'])}"
+        f" on {pm}, from {k['paid_orders']:,} paid orders"
+        f" ({pct(k['paid_orders_change_pct'])}). Average order value was"
+        f" {idr(k['aov_idr'])} ({pct(k['aov_change_pct'])})."
     ]
 
-    if r.new_cur == 0:
+    new_prev = r.kpi_prev["new_customers"] if r.kpi_prev else 0
+    if k["new_customers"] == 0:
         out.append(
             f"<b>No new customers in {m}.</b> Nobody placed a first paid order this month"
-            f" ({pm}: {r.new_prev}). All revenue came from customers we already had."
+            f" ({pm}: {new_prev}). All revenue came from customers we already had."
         )
     else:
         out.append(
-            f"<b>{r.new_cur:,} new customers</b> placed their first paid order,"
-            f" {trend(change(r.new_cur, r.new_prev))} on {pm} ({r.new_prev:,})."
+            f"<b>{k['new_customers']:,} new customers</b> placed their first paid order,"
+            f" {trend(k['new_customers_change_pct'])} on {pm} ({new_prev:,})."
         )
 
-    if r.buyers:
-        repeat_share = r.repeat / r.buyers * 100
-        lead = "Loyalty is strong" if repeat_share >= 50 else "Few customers come back"
+    if h["paying_customers_to_date"]:
+        lead = "Loyalty is strong" if h["repeat_rate_pct"] >= 50 else "Few customers come back"
         out.append(
-            f"<b>{lead}:</b> {r.repeat:,} of {r.buyers:,} customers who ever bought"
-            f" ({repeat_share:.0f}%) have ordered more than once, and {r.active_30d:,}"
-            f" ({r.active_30d / r.buyers * 100:.0f}%) bought in the last 30 days of {m}."
+            f"<b>{lead}:</b> {h['repeat_customers_to_date']:,} of"
+            f" {h['paying_customers_to_date']:,} customers who ever bought"
+            f" ({h['repeat_rate_pct']:.0f}%) have ordered more than once, and"
+            f" {h['active_customers_30d']:,} ({h['active_share_pct']:.0f}%) bought in the last"
+            f" 30 days of {m}."
         )
 
-    total_items = sum(float(p["revenue"]) for p in r.products)
-    if total_items:
+    if r.products and r.products[0]["revenue_idr"]:
         top = r.products[0]
         top_vs = (
-            f"{pct(change(top['revenue'], top['prev_revenue']))} on {pm}"
-            if top["prev_revenue"]
+            f"{pct(top['revenue_change_pct'])} on {pm}"
+            if top["prev_revenue_idr"]
             else f"no sales in {pm}"
         )
-        share = float(top["revenue"]) / total_items * 100
         line = (
             f"<b>{escape(sku_name(top['sku']))} is the top seller</b> with"
-            f" {share:.0f}% of product sales ({idr(top['revenue'])}, {top_vs})."
+            f" {top['revenue_share_pct']:.0f}% of product sales ({idr(top['revenue_idr'])},"
+            f" {top_vs})."
         )
-        if share < 5:
+        if top["revenue_share_pct"] < 5:
             line += f" Sales are spread thin across {len(r.products):,} products."
         changes = [
-            (change(p["revenue"], p["prev_revenue"]), p["sku"])
+            (p["revenue_change_pct"], p["sku"])
             for p in r.products[:20]
-            if p["prev_revenue"]
+            if p["revenue_change_pct"] is not None
         ]
         worst = min(changes, default=None)
-        if worst and worst[0] is not None and worst[0] <= -3:
+        if worst and worst[0] <= -3:
             line += f" {escape(sku_name(worst[1]))} fell the most ({pct(worst[0])})."
         out.append(line)
 
     by_status = {s["order_status"]: s for s in r.status}
-    all_orders = sum(s["orders"] for s in r.status)
     lost = [s for s in r.status if s["order_status"] != "paid"]
-    if all_orders and lost:
-        lost_orders = sum(s["orders"] for s in lost)
+    if lost:
         parts = [
-            f"{by_status[k]['orders']:,} {label}"
-            for k, label in [
+            f"{by_status[key]['orders']:,} {label}"
+            for key, label in [
                 ("cancelled", "cancelled"),
                 ("refunded", "refunded"),
                 ("pending", "still pending"),
             ]
-            if k in by_status
+            if key in by_status
         ]
         out.append(
-            f"<b>{lost_orders / all_orders * 100:.0f}% of orders did not become revenue:</b>"
-            f" {', '.join(parts)}, worth {idr(sum(float(s['value']) for s in lost))} together."
+            f"<b>{k['not_paid_pct']:.0f}% of orders did not become revenue:</b>"
+            f" {', '.join(parts)}, worth {idr(sum(s['value_idr'] for s in lost))} together."
         )
 
-    if len(r.dow) >= 2:
-        best = max(r.dow, key=r.dow.get)
-        worst_day = min(r.dow, key=r.dow.get)
-        out.append(
-            f"<b>{DAYS[best - 1]} is the strongest day</b> (average {idr(r.dow[best])}),"
-            f" {change(r.dow[best], r.dow[worst_day]):.0f}% above {DAYS[worst_day - 1]},"
-            " the weakest."
-        )
+    if len(r.weekdays) >= 2:
+        best = max(r.weekdays.values(), key=lambda w: w["avg_daily_revenue_idr"])
+        weakest = min(r.weekdays.values(), key=lambda w: w["avg_daily_revenue_idr"])
+        if best["pct_above_weakest_day"] is not None:
+            out.append(
+                f"<b>{DAYS[best['iso_weekday'] - 1]} is the strongest day</b> (average"
+                f" {idr(best['avg_daily_revenue_idr'])}), {best['pct_above_weakest_day']:.0f}%"
+                f" above {DAYS[weakest['iso_weekday'] - 1]}, the weakest."
+            )
 
-    if r.mtd and r.mtd_days:
-        days_in_month = calendar.monthrange(r.end.year, r.end.month)[1]
-        pace = r.mtd.revenue / r.mtd_days * days_in_month
+    if r.pace:
         out.append(
-            f"<b>{r.end.strftime('%B')} so far:</b> {idr(r.mtd.revenue)} from"
-            f" {r.mtd.orders:,} paid orders in the first {r.mtd_days} days. At this pace the"
-            f" month ends near {idr(pace)}, {trend(change(pace, r.cur.revenue))} on {m}."
+            f"<b>{r.end.strftime('%B')} so far:</b> {idr(r.pace['revenue_idr'])} from"
+            f" {r.pace['paid_orders']:,} paid orders in the first {r.pace['days_elapsed']} days."
+            f" At this pace the month ends near {idr(r.pace['projected_revenue_idr'])},"
+            f" {trend(r.pace['projected_growth_pct'])} on {m}."
         )
     return out
-
-
-def days_left(s: dict) -> float:
-    per_day = float(s["per_day"])
-    return s["on_hand"] / per_day if per_day > 0 else float("inf")
-
-
-def urgent_stock(r: ReportData) -> list[dict]:
-    """Low-stock rows, the ones that run out first at the current sales pace on top."""
-    return sorted(r.low_stock, key=lambda s: (days_left(s), -float(s["per_day"])))
 
 
 def actions(r: ReportData) -> list[str]:
     out = []
     pm = r.prev_start.strftime("%B")
-    if r.new_cur == 0 or (r.new_prev and r.new_cur < 0.5 * r.new_prev):
+    k, h = r.kpi, r.health
+    new_change = num(k["new_customers_change_pct"])
+    if k["new_customers"] == 0 or (new_change is not None and new_change < -50):
         out.append(
             "<b>Restart customer acquisition.</b> Check Google Ads spend and ROAS in the"
             " weekly sheet and confirm campaigns are live. Without new buyers, revenue can"
             " only grow through the customers we already have."
         )
-    rev_p = change(r.cur.revenue, r.prev.revenue)
-    if r.buyers and r.repeat / r.buyers >= 0.5 and (rev_p is None or rev_p < 3):
-        best = DAYS[max(r.dow, key=r.dow.get) - 1] if r.dow else "peak days"
+    repeat_rate = num(h["repeat_rate_pct"])
+    rev_change = num(k["revenue_change_pct"])
+    if repeat_rate is not None and repeat_rate >= 50 and (rev_change is None or rev_change < 3):
+        strongest = max(r.weekdays.values(), key=lambda w: w["avg_daily_revenue_idr"], default=None)
+        best = DAYS[strongest["iso_weekday"] - 1] if strongest else "peak day"
         out.append(
             "<b>Grow order value with loyal customers.</b> Most buyers already reorder;"
             f" a bundle or reorder reminder sent before {best}s is the quickest lever."
         )
-    if r.buyers and r.repeat / r.buyers < 0.10:
+    if repeat_rate is not None and repeat_rate < 10:
         out.append(
-            f"<b>Win the second order.</b> Only {r.repeat / r.buyers * 100:.0f}% of customers"
+            f"<b>Win the second order.</b> Only {repeat_rate:.0f}% of customers"
             " ever buy twice, so growth depends on paying for new ones. Test a reorder voucher"
             " sent a few days after delivery and track the repeat rate monthly."
         )
-    urgent = urgent_stock(r)
-    if urgent:
+    if r.low_stock:
         top = [
             f"{escape(sku_name(s['sku']))} at {escape(s['warehouse_id'])}"
-            f" ({s['on_hand']:,} left, about {float(s['per_day']):.1f} sold a day)"
-            for s in urgent[:3]
+            f" ({s['on_hand']:,} left, about {s['units_per_day']:.1f} sold a day)"
+            for s in r.low_stock[:3]
         ]
-        more = " Full list in “Stock to act on now”." if len(urgent) > 3 else ""
+        more = " Full list in “Stock to act on now”." if len(r.low_stock) > 3 else ""
         out.append(
-            f"<b>Restock {len(urgent):,} low-stock item{'s' if len(urgent) > 1 else ''}.</b>"
+            f"<b>Restock {len(r.low_stock):,} low-stock"
+            f" item{'s' if len(r.low_stock) > 1 else ''}.</b>"
             f" Most urgent: {'; '.join(top)}.{more}"
         )
     by_status = {s["order_status"]: s for s in r.status}
-    all_orders = sum(s["orders"] for s in r.status) or 1
-    pending = by_status.get("pending", {"orders": 0, "value": 0})
-    cancelled = by_status.get("cancelled", {"orders": 0, "value": 0})
-    if (pending["orders"] + cancelled["orders"]) / all_orders > 0.10:
+    pending = by_status.get("pending", {"orders": 0, "value_idr": 0})
+    cancelled = by_status.get("cancelled", {"orders": 0})
+    if (num(k["pending_or_cancelled_pct"]) or 0) > 10:
         out.append(
             f"<b>Recover lost orders.</b> Follow up {pending['orders']} pending orders"
-            f" ({idr(pending['value'])}) and find out why {cancelled['orders']} were"
+            f" ({idr(pending['value_idr'])}) and find out why {cancelled['orders']} were"
             " cancelled: payment failure, stock-outs and change of mind need different fixes."
         )
     if not out:
@@ -463,16 +405,11 @@ def millions(x: float, _pos=None) -> str:
 
 
 def chart_daily(r: ReportData) -> bytes:
-    first = r.daily[0][0]
-    values = dict(r.daily)
-    days = [first + timedelta(days=i) for i in range((r.end - first).days)]
-    rev = [values.get(d, 0.0) for d in days]
-    avg = [
-        sum(rev[max(0, i - 6) : i + 1]) / len(rev[max(0, i - 6) : i + 1]) for i in range(len(rev))
-    ]
-    # Plot the previous and the report month only; earlier days just warm up the average.
-    keep = [i for i, d in enumerate(days) if d >= r.prev_start] or list(range(len(days)))
-    days, rev, avg = [days[i] for i in keep], [rev[i] for i in keep], [avg[i] for i in keep]
+    # Every calendar day of the previous and the report month; the view fills days without sales
+    # with zero and computes the 7-day average.
+    days = [d["order_date_wib"] for d in r.daily]
+    rev = [float(d["revenue_idr"]) for d in r.daily]
+    avg = [float(d["revenue_7d_avg_idr"]) for d in r.daily]
 
     fig, ax = axes(6.9, 2.4)
     ax.bar(days, rev, width=0.8, color=BLUE_LIGHT, label="Daily revenue", zorder=2)
@@ -522,7 +459,7 @@ def chart_hbar(labels: list[str], values: list[float], notes: list[str], width_i
 def chart_dow(r: ReportData) -> bytes:
     fig, ax = axes(6.9, 1.9)
     xs = list(range(1, 8))
-    vals = [r.dow.get(d, 0.0) for d in xs]
+    vals = [float(r.weekdays[d]["avg_daily_revenue_idr"]) if d in r.weekdays else 0.0 for d in xs]
     ax.bar(xs, vals, width=0.62, color=BLUE, zorder=2)
     ax.set_xticks(xs, [d[:3] for d in DAYS])
     ax.yaxis.set_major_formatter(FuncFormatter(millions))
@@ -568,9 +505,10 @@ def build_pdf(r: ReportData, path: Path) -> None:
         iw, ih = ImageReader(io.BytesIO(data)).getSize()
         return Image(io.BytesIO(data), width=w, height=w * ih / iw)
 
-    def delta(p: float | None, label: str) -> Paragraph:
+    def delta(p, label: str) -> Paragraph:
         if p is None:
             return Paragraph(f"no {label} data", tile_label)
+        p = float(p)
         color = TEXT_2 if abs(p) < 1 else (UP if p > 0 else DOWN)
         return Paragraph(f'<font color="{color}">{p:+.1f}%</font> vs {label}', tile_label)
 
@@ -611,10 +549,10 @@ def build_pdf(r: ReportData, path: Path) -> None:
     ]
 
     tiles = [
-        ("Revenue", idr(r.cur.revenue), change(r.cur.revenue, r.prev.revenue)),
-        ("Paid orders", f"{r.cur.orders:,}", change(r.cur.orders, r.prev.orders)),
-        ("Average order value", idr(r.cur.aov), change(r.cur.aov, r.prev.aov)),
-        ("New customers", f"{r.new_cur:,}", change(r.new_cur, r.new_prev)),
+        ("Revenue", idr(r.kpi["revenue_idr"]), r.kpi["revenue_change_pct"]),
+        ("Paid orders", f"{r.kpi['paid_orders']:,}", r.kpi["paid_orders_change_pct"]),
+        ("Average order value", idr(r.kpi["aov_idr"]), r.kpi["aov_change_pct"]),
+        ("New customers", f"{r.kpi['new_customers']:,}", r.kpi["new_customers_change_pct"]),
     ]
     tile_row = [
         [Paragraph(label, tile_label), Paragraph(value, tile_value), delta(p, pm)]
@@ -659,20 +597,20 @@ def build_pdf(r: ReportData, path: Path) -> None:
             image(chart_daily(r), width),
         ]
 
-    prod = [p for p in r.products if float(p["revenue"])][:TOP_N]
-    city = [c for c in r.cities if float(c["revenue"])][:TOP_N]
+    prod = [p for p in r.products if p["revenue_idr"]][:TOP_N]
+    city = [c for c in r.cities if c["revenue_idr"]][:TOP_N]
     half = width / 2 - 4
     if prod and city:
         prod_png = chart_hbar(
             [sku_name(p["sku"]) for p in prod],
-            [float(p["revenue"]) for p in prod],
-            [f"{idr(p['revenue'])}  {vs_prev(p)}" for p in prod],
+            [float(p["revenue_idr"]) for p in prod],
+            [f"{idr(p['revenue_idr'])}  {vs_prev(p, 'revenue_change_pct')}" for p in prod],
             3.4,
         )
         city_png = chart_hbar(
             [c["city"] for c in city],
-            [float(c["revenue"]) for c in city],
-            [f"{idr(c['revenue'])}  {vs_prev(c)}" for c in city],
+            [float(c["revenue_idr"]) for c in city],
+            [f"{idr(c['revenue_idr'])}  {vs_prev(c, 'revenue_growth_pct')}" for c in city],
             3.4,
         )
         pair = Table(
@@ -697,7 +635,7 @@ def build_pdf(r: ReportData, path: Path) -> None:
         )
         story.append(pair)
 
-    if r.dow:
+    if r.weekdays:
         story.append(
             KeepTogether(
                 [
@@ -709,13 +647,12 @@ def build_pdf(r: ReportData, path: Path) -> None:
             )
         )
 
-    all_orders = sum(s["orders"] for s in r.status) or 1
     status_rows = [
         [
             s["order_status"].capitalize(),
             f"{s['orders']:,}",
-            f"{s['orders'] / all_orders * 100:.1f}%",
-            idr(s["value"]),
+            f"{s['share_pct']:.1f}%",
+            idr(s["value_idr"]),
         ]
         for s in r.status
     ]
@@ -738,7 +675,7 @@ def build_pdf(r: ReportData, path: Path) -> None:
         )
     )
 
-    urgent = urgent_stock(r)
+    urgent = r.low_stock
     if urgent:
         shown = urgent[:STOCK_ROWS]
         stock_rows = [
@@ -746,10 +683,10 @@ def build_pdf(r: ReportData, path: Path) -> None:
                 escape(s["warehouse_id"]),
                 escape(sku_name(s["sku"])),
                 f"{s['on_hand']:,}",
-                f"{float(s['per_day']):.1f}",
+                f"{s['units_per_day']:.1f}",
                 "out now"
                 if s["on_hand"] == 0
-                else ("no recent sales" if days_left(s) == float("inf") else f"{days_left(s):.0f}"),
+                else ("no recent sales" if s["days_left"] is None else f"{s['days_left']:.0f}"),
             ]
             for s in shown
         ]

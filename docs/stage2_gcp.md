@@ -186,6 +186,8 @@ PR #10 moved all date maths out of the questions, so **the questions only need t
 | `GROUPING SETS`, `grouping()`, `percent_rank()`, `ln()`, named `WINDOW` | Same | |
 | `extract(ISODOW FROM d)` (tests) | `EXTRACT(DAYOFWEEK FROM d)` | `DAYOFWEEK` is 1 = **Sunday** |
 
+**The PDF report** needs no SQL port: since PR #14 it reads only serving views with plain selects and filters, which `tests/test_report.py` enforces. Only its database client changes, from psycopg to the BigQuery client (`%(start)s` parameters become `@start`).
+
 The golden tests are the safety net for every "watch out" in this table: they compare against hand-computed numbers, so a silent week-start shift or a float rounding difference fails the build.
 
 ## 5. Testing and CI

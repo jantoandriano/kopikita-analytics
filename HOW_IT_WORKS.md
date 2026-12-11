@@ -45,7 +45,7 @@ Everything is created on the **primary** and copied to the replica by Postgres r
 | --- | --- | --- | --- |
 | [`01_staging.sql`](db/views/01_staging.sql) | Staging: one view per app table; rename, convert to WIB, add flags | `public.*` (the only file allowed to) | `orders`, `customers`, `order_items`, `stock_levels` |
 | [`02_metrics.sql`](db/views/02_metrics.sql) | Metric views from METRICS.md | Staging and metric views | `daily_sales`, `customer_first_order`, `order_outcomes_daily`, `monthly_sales_by_city`, `revenue_drivers_monthly`, `customer_segments` |
-| [`03_serving.sql`](db/views/03_serving.sql) | Final numbers per dashboard | Metric views | `city_scorecard_30d`, `city_order_outcomes_30d`, `revenue_bridge_monthly`, `exec_kpis_monthly`, `customer_segment_summary`, `customer_health`, `dim_city` |
+| [`03_serving.sql`](db/views/03_serving.sql) | Final numbers per dashboard and for the monthly PDF | Metric and staging views | `city_scorecard_30d`, `city_order_outcomes_30d`, `revenue_bridge_monthly`, `exec_kpis_monthly`, `customer_segment_summary`, `customer_health`, `dim_city`; for the PDF: `customer_health_monthly`, `order_status_monthly`, `product_sales_monthly`, `weekday_sales_monthly`, `daily_revenue_trend`, `stock_outlook` |
 
 The views stack on top of each other, so a rule is written once and inherited:
 
@@ -73,7 +73,7 @@ Three rules are decided in `analytics.orders` and nowhere else:
 
 All views use `CREATE OR REPLACE`, so the files can be re-run as a migration without failing. That is also why a new column goes at the end of a view: Postgres cannot reorder or rename view columns in place.
 
-**Serving views.** On top of the metric views sit the serving views (`exec_kpis_monthly`, `revenue_bridge_monthly`, `city_scorecard_30d`, `city_order_outcomes_30d`, `customer_segment_summary`, `customer_health`, plus the `dim_city` dimension): the final numbers behind each dashboard, with an `'All cities'` row where a city split exists. Every ratio, share, growth rate and period comparison is computed in the views, mostly there, so the questions in `queries/` only select and filter, and any BI tool reading the same views gets the same numbers. A unit test fails if a question computes a ratio itself. See [`docs/bi_tools.md`](docs/bi_tools.md).
+**Serving views.** On top of the metric views sit the serving views (`exec_kpis_monthly`, `revenue_bridge_monthly`, `city_scorecard_30d`, `city_order_outcomes_30d`, `customer_segment_summary`, `customer_health`, plus the `dim_city` dimension): the final numbers behind each dashboard, with an `'All cities'` row where a city split exists. Every ratio, share, growth rate and period comparison is computed in the views, mostly there, so the questions in `queries/` and the monthly PDF only select and filter, and any BI tool reading the same views gets the same numbers. A unit test fails if a question or the PDF's SQL computes a ratio itself. See [`docs/bi_tools.md`](docs/bi_tools.md).
 
 ## 2. The read-only role: the safety net
 
@@ -161,7 +161,8 @@ Things to know about the sync:
 6. **Data tests** with [`scripts/run_data_tests.py`](scripts/run_data_tests.py): step 5 proves every query *runs*; these prove the numbers are *right*. Each test in [`tests/sql/`](tests/sql/) is a query that returns no rows when the data is right, run as `metabase_ro` in a read-only transaction:
    - **Invariants** (`tests/sql/invariants/`) hold on any data: revenue-driver effects add up exactly to the change, cities add up to the company, monthly revenue matches `daily_sales`, `daily_sales` matches the paid orders, every paying customer has exactly one segment, `days_ago` / `months_ago` / week starts agree with their dates, no view exposes email, phone or address.
    - **Golden tests** (`tests/sql/golden/<scenario>/`) load a tiny `fixture.sql` with hand-computed answers into a scratch database (`<db>_golden`, created and dropped by the script) and compare the views with them: LMDI effects per driver, the WIB date of an order at 00:30, no fan-out from item lines, every segment boundary (30 vs 31 days, 180 vs 181), `days_ago` and `months_ago` against the fixture's known offsets. Fixture dates are relative to today, so the expected numbers never go stale. Invariants cannot catch a wrong formula whose parts still add up (dropping the frequency effect, for example, moves it into the AOV effect); golden tests can.
-7. **Prove the guardrails:** for each BI role, CI reads a view, then tries `SELECT email FROM public.customers` and `CREATE TABLE` in `analytics`; the build fails if either works.
+7. **Build the monthly PDF** from the seed data as `metabase_ro`, so a view change that breaks the report fails the pull request.
+8. **Prove the guardrails:** for each BI role, CI reads a view, then tries `SELECT email FROM public.customers` and `CREATE TABLE` in `analytics`; the build fails if either works.
 
 CI is only as good as [`db/dev_seed.sql`](db/dev_seed.sql). It must follow the app's real table definitions; when the app team renames or drops a column, update the seed and the views in the same release.
 
@@ -227,9 +228,15 @@ It only runs against localhost and finishes in about 15 seconds. `--restore-dumm
 [`reports/build_exec_report.py`](reports/build_exec_report.py) turns one month of data into a 3-page PDF for the founders:
 
 ```
-analytics.* views (as metabase_ro, same numbers as Metabase)
-  ─▶ month vs previous month: revenue, paid orders, AOV, new / repeat / active customers,
-     order statuses, products, cities, weekdays, low stock, next month so far
+serving views (as metabase_ro, same numbers as Metabase; the script only selects and filters)
+  exec_kpis_monthly ........ KPI tiles and their change vs the previous month, order shares
+  customer_health_monthly .. customers so far, repeat rate, active (30d) at the month's end
+  order_status_monthly ..... where orders end up
+  product_sales_monthly .... top products and their change
+  revenue_drivers_monthly .. revenue by city; pace of the month in progress
+  weekday_sales_monthly .... strongest and weakest weekday
+  daily_revenue_trend ...... daily revenue with the 7-day average
+  stock_outlook ............ low stock, sales per day, days left
   ─▶ page 1: KPI tiles, headlines, suggested actions    (text written from the numbers)
      page 2: charts (matplotlib)                          page 3: tables and definitions
   ─▶ reports/out/kopikita_exec_report_<YYYY-MM>.pdf      (git-ignored)
@@ -237,8 +244,9 @@ analytics.* views (as metabase_ro, same numbers as Metabase)
 
 - **Headlines are generated, actions are rules.** Each headline is a sentence template filled with numbers. Suggested actions fire on fixed thresholds: new customers at less than half of last month, repeat rate under 10% (or flat revenue with mostly loyal buyers), pending plus cancelled orders above 10%, and any low stock. The analyst reads and edits them before sending.
 - **Built to stay short at scale.** Charts show the top 8 products and cities. Low stock becomes one action naming the three items that run out first, and a table of the 15 most urgent.
-- **Run it** with `make report MONTH=2026-11`, or `python reports/build_exec_report.py --month 2026-11 --dsn "<replica DSN>"` for production. Its extra packages (matplotlib, reportlab) are in [`reports/requirements.txt`](reports/requirements.txt), so CI does not install them.
-- **Not a metric source.** It reads views only; a number that the report needs and no view provides belongs in a view first, like any question.
+- **Run it** with `make report MONTH=2026-11`, or `python reports/build_exec_report.py --month 2026-11 --dsn "<replica DSN>"` for production. The month must be complete. Its extra packages (matplotlib, reportlab) are in [`reports/requirements.txt`](reports/requirements.txt), installed only for the CI step that builds a PDF.
+- **Not a metric source.** Every number comes from a serving view; Python only picks rows (the top 8, the strongest weekday), applies the action thresholds and formats. A number the report needs and no view provides goes into a view first, with a data test, like any question. [`tests/test_report.py`](tests/test_report.py) fails if the report reads anything but `analytics.*`, computes a ratio in SQL or uses Postgres-specific SQL.
+- **The month-so-far line** appears only when the report is for the last complete month, so rebuilding an old month gives the same page as when it was sent.
 
 ## 9. Data outside the database
 
@@ -260,7 +268,7 @@ Midtrans settlements and Google Ads spend are not in the app database. The analy
 | Change the chart type | `metabase/questions.yml` | Merge, `make sync` |
 | Build or rearrange a dashboard | Metabase UI | `make dashboards-export`, PR, merge. The next sync keeps it; without the export, the next sync puts the Git version back |
 | Send the monthly report | Nothing | `make report MONTH=YYYY-MM`, review the suggested actions, send the PDF |
-| Change what the report says | `reports/build_exec_report.py` | Rebuild a past month and compare the PDF |
+| Change what the report says | Wording and layout: `reports/build_exec_report.py`. A new number: a view first, as for a question | Rebuild a past month and compare the PDF |
 | Test with realistic data locally | Nothing | `python scripts/load_olist.py <Olist folder>`; `--restore-dummy` to go back |
 | See a view change in the local database | Nothing | Re-apply `db/views/` ([section 6](#6-local-development)) |
 | Connect Power BI, Tableau or another tool | Nothing in the views | [`docs/bi_tools.md`](docs/bi_tools.md): its own role, then point it at the serving views |

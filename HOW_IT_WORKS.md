@@ -240,12 +240,12 @@ Midtrans settlements and Google Ads spend are not in the app database. The analy
 
 | I want to… | Change | Then |
 | --- | --- | --- |
-| Add a dashboard question | New `queries/<name>.sql` + entry in `metabase/questions.yml` | `make check`, PR, merge (sync runs automatically) |
+| Add a dashboard question | New `queries/<name>.sql` + entry in `metabase/questions.yml` | `make check`, PR, merge, `make sync` |
 | Fix a question's SQL or title | The `.sql` file | Same as above |
 | Change how a metric is calculated | `METRICS.md` + the view in `db/views/`, same PR, owner approves | `make datatest`; update the golden test's expected numbers only if the definition changed on purpose. App team ships the view as a migration on the primary |
 | Add a new metric | `METRICS.md` first, then a view, then a query, then a golden test with hand-computed answers | Same as above |
 | Expose a new column to Metabase | The view (never a raw-table grant) | Same as above |
-| Change the chart type | `metabase/questions.yml` | Merge (sync runs automatically) |
+| Change the chart type | `metabase/questions.yml` | Merge, `make sync` |
 | Build or rearrange a dashboard | Metabase UI | `make dashboards-export`, PR, merge. The next sync keeps it; without the export, the next sync puts the Git version back |
 | Send the monthly report | Nothing | `make report MONTH=YYYY-MM`, review the suggested actions, send the PDF |
 | Change what the report says | `reports/build_exec_report.py` | Rebuild a past month and compare the PDF |

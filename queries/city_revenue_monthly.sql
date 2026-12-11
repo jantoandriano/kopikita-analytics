@@ -12,7 +12,6 @@ FROM analytics.revenue_drivers_monthly
 WHERE
     NOT is_company_total
     AND revenue_idr > 0
-    AND month_start
-    >= (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta')::date) - interval '11 months')::date
+    AND months_ago <= 11
     [[AND city = {{city}}]]
 ORDER BY month_start, city;

@@ -27,7 +27,7 @@ jobs:
 
       - name: Lint SQL and Python
         run: |
-          sqlfluff lint queries db/01_analytics_views.sql tests/sql
+          sqlfluff lint queries db/views tests/sql
           ruff check . && ruff format --check .
 
       - name: Unit tests
@@ -42,7 +42,7 @@ jobs:
       - name: Build the app schema, views and one read-only role per BI tool
         run: |
           psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -f db/dev_seed.sql
-          psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -f db/01_analytics_views.sql
+          for f in db/views/*.sql; do psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -f "$f"; done
           psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -v metabase_password=ci -f db/02_readonly_role.sql
           psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -v role_name=tableau_ro -v role_password=ci -f db/02_readonly_role.sql
           psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -v role_name=powerbi_ro -v role_password=ci -f db/02_readonly_role.sql

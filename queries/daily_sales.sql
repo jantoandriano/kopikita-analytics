@@ -8,5 +8,5 @@ SELECT
     revenue_idr AS "Revenue (IDR)",
     aov_idr AS "AOV (IDR)"
 FROM analytics.daily_sales
-WHERE order_date_wib >= (now() AT TIME ZONE 'Asia/Jakarta')::date - 30
+WHERE days_ago <= 30
 ORDER BY order_date_wib;

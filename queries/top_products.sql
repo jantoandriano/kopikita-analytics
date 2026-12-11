@@ -10,7 +10,7 @@ SELECT
 FROM analytics.order_items
 WHERE
     is_paid
-    AND order_date_wib >= (now() AT TIME ZONE 'Asia/Jakarta')::date - 30
+    AND days_ago <= 30
 GROUP BY sku
 ORDER BY "Units sold" DESC
 LIMIT 20;

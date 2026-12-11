@@ -6,7 +6,7 @@ SELECT
     warehouse_id AS "Warehouse",
     sku AS "SKU",
     on_hand AS "Units on hand",
-    (updated_at AT TIME ZONE 'Asia/Jakarta')::timestamp(0) AS "Last updated (WIB)"
+    updated_at_wib AS "Last updated (WIB)"
 FROM analytics.stock_levels
 WHERE is_low_stock
 ORDER BY on_hand, warehouse_id;

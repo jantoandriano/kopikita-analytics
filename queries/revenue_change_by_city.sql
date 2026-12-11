@@ -15,7 +15,6 @@ SELECT
 FROM analytics.revenue_drivers_monthly
 WHERE
     NOT is_company_total
-    AND month_start
-    = (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta')::date) - interval '1 month')::date
+    AND is_last_complete_month
     [[AND city = {{city}}]]
 ORDER BY revenue_change_idr DESC;

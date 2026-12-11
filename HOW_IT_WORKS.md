@@ -11,7 +11,7 @@ There are four layers. Each one only talks to the layer next to it.
 ```
 ┌─────────────────────────────── App Postgres (primary) ───────────────────────────────┐
 │  public.*      raw app tables (customers, orders, order_items, stock_levels)         │
-│  analytics.*   views on top of public.*  ← db/01_analytics_views.sql                   │
+│  analytics.*   views on top of public.*  ← db/views/ (staging, metrics, serving)        │
 │  metabase_ro   read-only role            ← db/02_readonly_role.sql                     │
 └──────────────────────────────────────────┬───────────────────────────────────────────┘
                                            │ streaming replication (schema, views, roles, data)
@@ -38,7 +38,15 @@ Everything is created on the **primary** and copied to the replica by Postgres r
 
 ## 1. Metric views: one definition per number
 
-[`db/01_analytics_views.sql`](db/01_analytics_views.sql) builds the `analytics` schema. The views stack on top of each other, so a rule is written once and inherited:
+[`db/views/`](db/views/) builds the `analytics` schema in three layers, one file each, applied in name order. The layers follow dbt's shape so that Stage 2 can turn each view into a model:
+
+| File | Layer | Reads | Views |
+| --- | --- | --- | --- |
+| [`01_staging.sql`](db/views/01_staging.sql) | Staging: one view per app table; rename, convert to WIB, add flags | `public.*` (the only file allowed to) | `orders`, `customers`, `order_items`, `stock_levels` |
+| [`02_metrics.sql`](db/views/02_metrics.sql) | Metric views from METRICS.md | Staging and metric views | `daily_sales`, `customer_first_order`, `order_outcomes_daily`, `monthly_sales_by_city`, `revenue_drivers_monthly`, `customer_segments` |
+| [`03_serving.sql`](db/views/03_serving.sql) | Final numbers per dashboard | Metric views | `city_scorecard_30d`, `city_order_outcomes_30d`, `revenue_bridge_monthly`, `exec_kpis_monthly`, `customer_segment_summary`, `customer_health`, `dim_city` |
+
+The views stack on top of each other, so a rule is written once and inherited:
 
 ```
 public.orders ──▶ analytics.orders ──┬──▶ analytics.daily_sales          (revenue, paid orders, AOV)
@@ -49,19 +57,20 @@ public.orders ──▶ analytics.orders ──┬──▶ analytics.daily_sale
                                      └──▶ analytics.monthly_sales_by_city ──▶ analytics.revenue_drivers_monthly
                                           (paying customers per month)        (customers × frequency × AOV, LMDI)
 public.order_items ─────────────────────▶ analytics.order_items
-public.customers ───────────────────────▶ analytics.customer_first_order (city only, no email/phone/address)
-                 ───────────────────────▶ analytics.order_outcomes_daily (city only)
+public.customers ───▶ analytics.customers ──▶ customer_first_order, order_outcomes_daily, monthly_sales_by_city
+                      (city and sign-up day only, no email/phone/address)
 public.stock_levels ────────────────────▶ analytics.stock_levels         (is_low_stock = on_hand < 20)
 ```
 
-Two rules are decided in `analytics.orders` and nowhere else:
+Three rules are decided in `analytics.orders` and nowhere else:
 
 - **What counts as paid:** `is_paid = status = 'paid'`. Refunded, cancelled and pending orders drop out of every revenue number automatically.
 - **Which day an order belongs to:** `order_date_wib`, the creation time converted to Asia/Jakarta. The app stores UTC; an order at 01:00 WIB belongs to that WIB day, not the previous UTC day.
+- **How long ago that was:** `days_ago`, today in WIB minus `order_date_wib`. Monthly views carry `months_ago` (0 = this month). Questions filter on these (`days_ago <= 30`) instead of date maths, so they contain no Postgres-specific SQL and move unchanged to a warehouse; a unit test enforces it.
 
 [`METRICS.md`](METRICS.md) is the human-readable version of these views. The two must change together, in the same pull request.
 
-All views use `CREATE OR REPLACE`, so the file can be re-run as a migration without failing.
+All views use `CREATE OR REPLACE`, so the files can be re-run as a migration without failing. That is also why a new column goes at the end of a view: Postgres cannot reorder or rename view columns in place.
 
 **Serving views.** On top of the metric views sit the serving views (`exec_kpis_monthly`, `revenue_bridge_monthly`, `city_scorecard_30d`, `city_order_outcomes_30d`, `customer_segment_summary`, `customer_health`): the final numbers behind each dashboard, with an `'All cities'` row where a city split exists. Every ratio, share, growth rate and period comparison is computed there, so the questions in `queries/` only select and filter, and any BI tool reading the same views gets the same numbers. A unit test fails if a question computes a ratio itself. See [`docs/bi_tools.md`](docs/bi_tools.md).
 
@@ -143,8 +152,8 @@ Things to know about the sync:
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request. It rebuilds a miniature production in a throwaway Postgres:
 
-1. **Lint:** `sqlfluff` on the queries and views, `ruff` on the Python. `.sqlfluff` uses the placeholder templater so Metabase's `[[ ]]` and `{{filter}}` syntax lints as plain SQL.
-2. **Unit tests** ([`tests/test_sync_questions.py`](tests/test_sync_questions.py), [`tests/test_check_queries.py`](tests/test_check_queries.py)): every query has a header and a chart type, no query mentions `public.`, the Metabase payload has the right shape, cards are matched by marker, and every `{{filter}}` sits inside an optional `[[ ]]` clause.
+1. **Lint:** `sqlfluff` on the queries, views and data tests (each view file must stay under sqlfluff's 20 KB limit, or it is skipped without a warning in CI), `ruff` on the Python. `.sqlfluff` uses the placeholder templater so Metabase's `[[ ]]` and `{{filter}}` syntax lints as plain SQL.
+2. **Unit tests** ([`tests/test_sync_questions.py`](tests/test_sync_questions.py), [`tests/test_check_queries.py`](tests/test_check_queries.py)): every query has a header and a chart type, no query mentions `public.`, no query computes a ratio or uses Postgres-specific date maths, only `01_staging.sql` reads `public.*`, the Metabase payload has the right shape, cards are matched by marker, and every `{{filter}}` sits inside an optional `[[ ]]` clause.
 3. **Dry-run sync:** every `.sql` file is listed in `questions.yml`.
 4. **Build the database** in production order: [`db/dev_seed.sql`](db/dev_seed.sql) (app schema + fake data), then the views, then the role.
 5. **Run every query as `metabase_ro`** with [`scripts/check_queries.py`](scripts/check_queries.py): each runs in a read-only transaction with the 60 s timeout and is rolled back. A typo, a renamed column or a missing grant fails here. A query with a `{{filter}}` runs twice: with its `[[ ]]` clauses removed (no filter picked) and with them kept and each filter set to `'check'`. Queries over 5 s are flagged `SLOW` (with the small seed data this mostly catches very bad plans, not real production timings).
@@ -162,7 +171,9 @@ CI is only as good as [`db/dev_seed.sql`](db/dev_seed.sql). It must follow the a
 ```
 postgres:16 container (app-db) on first start runs, in order:
   01_seed.sql   ← db/dev_seed.sql             fake app schema and data
-  02_views.sql  ← db/01_analytics_views.sql   analytics views
+  02_views_1_staging.sql  ← db/views/01_staging.sql   analytics views, layer by layer
+  02_views_2_metrics.sql  ← db/views/02_metrics.sql
+  02_views_3_serving.sql  ← db/views/03_serving.sql
   03_role.sh    ← db/local_role.sh            runs 02_readonly_role.sql with password "localdev"
 
 metabase container on http://localhost:${METABASE_PORT:-3000} (stores its settings in an H2 file inside the container)
@@ -231,7 +242,7 @@ Midtrans settlements and Google Ads spend are not in the app database. The analy
 | --- | --- | --- |
 | Add a dashboard question | New `queries/<name>.sql` + entry in `metabase/questions.yml` | `make check`, PR, merge (sync runs automatically) |
 | Fix a question's SQL or title | The `.sql` file | Same as above |
-| Change how a metric is calculated | `METRICS.md` + the view in `db/01_analytics_views.sql`, same PR, owner approves | `make datatest`; update the golden test's expected numbers only if the definition changed on purpose. App team ships the view as a migration on the primary |
+| Change how a metric is calculated | `METRICS.md` + the view in `db/views/`, same PR, owner approves | `make datatest`; update the golden test's expected numbers only if the definition changed on purpose. App team ships the view as a migration on the primary |
 | Add a new metric | `METRICS.md` first, then a view, then a query, then a golden test with hand-computed answers | Same as above |
 | Expose a new column to Metabase | The view (never a raw-table grant) | Same as above |
 | Change the chart type | `metabase/questions.yml` | Merge (sync runs automatically) |

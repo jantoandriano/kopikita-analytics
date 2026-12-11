@@ -8,7 +8,7 @@ WITH candidates AS (
     -- Company rows, plus the picked city's rows when the City filter is set.
     SELECT
         s.*,
-        bool_or(NOT s.is_company_total) OVER () AS city_picked
+        max(CASE WHEN s.is_company_total THEN 0 ELSE 1 END) OVER () = 1 AS city_picked
     FROM analytics.customer_segment_summary AS s
     WHERE s.is_company_total [[OR s.city = {{city}}]]
 )
@@ -23,5 +23,5 @@ SELECT
     avg_paid_orders AS "Avg paid orders",
     avg_days_since_last_order AS "Avg days since last order"
 FROM candidates
-WHERE is_company_total = NOT city_picked
+WHERE is_company_total <> city_picked
 ORDER BY segment_rank;

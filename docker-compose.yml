@@ -11,7 +11,9 @@ services:
     ports: ["${APP_DB_PORT:-5432}:5432"]   # set APP_DB_PORT in .env if 5432 is taken
     volumes:
       - ./db/dev_seed.sql:/docker-entrypoint-initdb.d/01_seed.sql:ro
-      - ./db/01_analytics_views.sql:/docker-entrypoint-initdb.d/02_views.sql:ro
+      - ./db/views/01_staging.sql:/docker-entrypoint-initdb.d/02_views_1_staging.sql:ro
+      - ./db/views/02_metrics.sql:/docker-entrypoint-initdb.d/02_views_2_metrics.sql:ro
+      - ./db/views/03_serving.sql:/docker-entrypoint-initdb.d/02_views_3_serving.sql:ro
       - ./db/local_role.sh:/docker-entrypoint-initdb.d/03_role.sh:ro
       - ./db/02_readonly_role.sql:/sql/02_readonly_role.sql:ro
 

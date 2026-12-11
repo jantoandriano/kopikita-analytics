@@ -105,7 +105,7 @@ Generation ──▶ Ingestion ──▶ Storage ──▶ Transformation ──
 | **Generation** | The app's Postgres (`public.*`, owned by the app team), plus Midtrans and Google Ads outside it | `db/dev_seed.sql` mirrors the app schema; `scripts/load_olist.py` loads realistic test data |
 | **Ingestion** | Postgres streaming replication copies the app database to the replica with no code. Midtrans and Google Ads are exported by hand every Monday | Infrastructure (no code); `manual_exports/` |
 | **Storage** | The read replica is the only store. Views store no data. Metabase keeps its own metadata in its own Postgres | `docker-compose.yml`, `metabase/docker-compose.yml` |
-| **Transformation** | Views compute every metric at query time. `analytics.orders` defines the paid flag and the WIB date for everything else | `db/01_analytics_views.sql`, `METRICS.md` |
+| **Transformation** | Views compute every metric at query time, in three layers shaped like dbt models: staging, metrics, serving. `analytics.orders` defines the paid flag and the WIB date for everything else | `db/views/`, `METRICS.md` |
 | **Serving** | Saved Metabase questions, dashboards (designed in the Metabase UI, stored as JSON in Git), and the monthly PDF | `queries/`, `metabase/questions.yml`, `metabase/sync_questions.py`, `metabase/dashboards/`, `reports/` |
 
 Some concerns span every stage. The book calls them "undercurrents":
@@ -124,15 +124,15 @@ Some concerns span every stage. The book calls them "undercurrents":
 
 - **App database:** batch extracts from the replica, or change data capture (CDC), which usually reads from the primary.
 - **External sources** (Google Ads, Midtrans, POS, GoFood/GrabFood): pulled from their API, webhooks or exports straight into the warehouse's raw tables. A replica only applies to databases we own.
-- **Transformation:** the views become dbt models.
-- **Unchanged:** `METRICS.md` definitions, the questions in `queries/` and the sync script stay the same.
+- **Transformation:** each view becomes a dbt model. `db/views/` is already split the dbt way: staging (the only layer that reads app tables), metrics, serving. A test keeps it that way.
+- **Unchanged:** `METRICS.md` definitions, the hand-computed golden answers, and the questions' logic. Questions use no database-specific SQL (date windows are view columns like `days_ago` and `months_ago`, and a test enforces it), so moving them means changing the column-label quotes, not rewriting them.
 
 ### What is in here
 
 | Path | What it is |
 | --- | --- |
 | `METRICS.md` | The metric definitions everyone agreed on |
-| `db/01_analytics_views.sql` | `analytics` schema and views. Applied on the **primary** by the app team's migration tool; the replica copies them |
+| `db/views/` | `analytics` schema and views, one file per layer: `01_staging.sql`, `02_metrics.sql`, `03_serving.sql`. Applied in name order on the **primary** by the app team's migration tool; the replica copies them |
 | `db/02_readonly_role.sql` | The `metabase_ro` role: read-only, views only, statement timeout |
 | `db/dev_seed.sql` | A small copy of the app schema with fake data, for local work and CI |
 | `queries/` | One file per saved question, with a header saying who owns it and what it answers |
@@ -186,7 +186,7 @@ make report MONTH=2026-11               # monthly executive PDF in reports/out/
 ### Production setup (one time)
 
 1. **Replica:** create a read replica of the app database (Cloud SQL, RDS, or a Postgres streaming replica).
-2. **Views:** the app team adds `db/01_analytics_views.sql` as a migration on the primary.
+2. **Views:** the app team adds the three files in `db/views/`, in name order, as a migration on the primary.
 3. **Role:** run `db/02_readonly_role.sql` on the primary as an admin, with a strong password from your secret manager.
 4. **Metabase:** deploy `metabase/docker-compose.yml` on a small VM (2 vCPU, 4 GB RAM is plenty). Put it behind HTTPS and Google sign-in, and back up its own Postgres daily.
 5. **Connect:** in Metabase, add the replica as a database named **App replica** using `metabase_ro`, then run `make sync`.

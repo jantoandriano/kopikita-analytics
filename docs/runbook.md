@@ -7,7 +7,7 @@
 3. Run `make check` locally, open a pull request, and let CI run every query.
 4. After merge, run `make sync` (or let the `sync` workflow do it).
 
-A question needs a number that no view gives? Add the logic to a view in `db/01_analytics_views.sql`, not inside the question, and add the metric to `METRICS.md` first.
+A question needs a number that no view gives? Add the logic to a view in `db/views/`, not inside the question, and add the metric to `METRICS.md` first.
 
 ## Change a metric definition
 

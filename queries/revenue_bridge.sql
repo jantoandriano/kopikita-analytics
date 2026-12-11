@@ -8,17 +8,16 @@ WITH candidates AS (
     -- The company's steps, plus the picked city's steps when the City filter is set.
     SELECT
         b.*,
-        bool_or(NOT b.is_company_total) OVER () AS city_picked
+        max(CASE WHEN b.is_company_total THEN 0 ELSE 1 END) OVER () = 1 AS city_picked
     FROM analytics.revenue_bridge_monthly AS b
     WHERE
         (b.is_company_total [[OR b.city = {{city}}]])
-        AND b.month_start
-        = (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta')::date) - interval '1 month')::date
+        AND b.is_last_complete_month
 )
 
 SELECT
     step AS "Step",
     amount_idr AS "Revenue (IDR)"
 FROM candidates
-WHERE is_company_total = NOT city_picked
+WHERE is_company_total <> city_picked
 ORDER BY step_order;

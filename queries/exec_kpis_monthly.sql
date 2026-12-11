@@ -13,5 +13,5 @@ SELECT
     new_customers AS "New customers",
     cancellation_rate_pct AS "Cancellation rate (%)"
 FROM analytics.exec_kpis_monthly
-WHERE month_start >= (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta')::date) - interval '13 months')::date
+WHERE months_ago <= 13
 ORDER BY month_start;

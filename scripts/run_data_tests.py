@@ -101,7 +101,8 @@ def run_golden(admin_dsn: str, ro_dsn: str) -> int:
         with psycopg.connect(make_conninfo(admin_dsn, dbname=scratch), autocommit=True) as db:
             # The app schema comes from the CI seed, so fixtures follow the same contract.
             db.execute((ROOT / "db/dev_seed.sql").read_text())
-            db.execute((ROOT / "db/01_analytics_views.sql").read_text())
+            for views in sorted((ROOT / "db" / "views").glob("*.sql")):
+                db.execute(views.read_text())
             grants = [
                 "GRANT CONNECT ON DATABASE {db} TO {role}",
                 "GRANT USAGE ON SCHEMA analytics TO {role}",

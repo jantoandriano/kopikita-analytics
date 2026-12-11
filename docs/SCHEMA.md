@@ -2,7 +2,7 @@
 
 The structure of the KopiKita app database as this repo sees it: the raw app tables, the `analytics` views built on them, how they relate, and the rules for querying them. Written so a person or an AI assistant can write correct SQL without opening the database.
 
-Source of truth: [`db/dev_seed.sql`](../db/dev_seed.sql) (app tables, mirrors the app's migrations), [`db/01_analytics_views.sql`](../db/01_analytics_views.sql) (views) and [`METRICS.md`](../METRICS.md) (metric definitions). If this file disagrees with them, they win; update this file.
+Source of truth: [`db/dev_seed.sql`](../db/dev_seed.sql) (app tables, mirrors the app's migrations), [`db/views/`](../db/views/) (views: `01_staging.sql`, `02_metrics.sql`, `03_serving.sql`) and [`METRICS.md`](../METRICS.md) (metric definitions). If this file disagrees with them, they win; update this file.
 
 ## Rules for writing queries (read first)
 
@@ -12,7 +12,8 @@ Source of truth: [`db/dev_seed.sql`](../db/dev_seed.sql) (app tables, mirrors th
 4. **Money is IDR, whole rupiah,** type `numeric`, including tax, excluding shipping.
 5. **No personal data.** Email, phone and address exist only in `public.customers` and are deliberately absent from every view. Do not add them to a view.
 6. **Read-only, 60 s limit.** Queries run on a read replica as `metabase_ro`, inside read-only transactions with a 60-second statement timeout. Always filter by date on large views.
-7. **A new number needs a view, not clever SQL in a question.** Add the metric to `METRICS.md`, then a view in `db/01_analytics_views.sql`, then the query.
+7. **A new number needs a view, not clever SQL in a question.** Add the metric to `METRICS.md`, then a view in `db/views/`, then the query.
+8. **Relative dates are columns, not maths.** "Last 30 days" is `days_ago <= 30` (0 = today in WIB), "last 12 months" is `months_ago <= 12` (0 = this month), last month is `is_last_complete_month`. Questions in `queries/` must not use `now()`, `interval`, `::` or `AT TIME ZONE` (a test enforces it), so they move to a warehouse unchanged.
 
 ## Entity-relationship diagram
 
@@ -69,6 +70,7 @@ flowchart LR
     end
     subgraph analytics ["analytics (what queries read)"]
         AO[orders]
+        AC[customers]
         AI[order_items]
         DS[daily_sales]
         CF[customer_first_order]
@@ -78,7 +80,7 @@ flowchart LR
         SL[stock_levels]
     end
     AO --> MS
-    C --> MS
+    AC --> MS
     MS --> RD
     CF --> CS[customer_segments]
     AO --> CS
@@ -90,14 +92,17 @@ flowchart LR
     I --> AI
     AO --> AI
     AO --> DS
-    C --> CF
+    C --> AC
+    AC --> CF
     AO --> CF
     AO --> OD
-    C --> OD
+    AC --> OD
     S --> SL
 ```
 
 `analytics.orders` is the root: it decides what "paid" means and which WIB day an order belongs to. Every other order-based view inherits those two rules from it.
+
+The views come in three layers, one file each: **staging** (`orders`, `customers`, `order_items`, `stock_levels`: the only views that read `public.*`), **metrics** (the views from `METRICS.md`) and **serving** (final numbers per dashboard). A view reads its own layer or lower ones only.
 
 ## Raw app tables (`public`)
 
@@ -164,6 +169,17 @@ The base of every revenue number.
 | `ordered_at` | timestamptz | `orders.created_at` | Exact time (UTC). Use for ordering, not for grouping by day |
 | `order_date_wib` | date | `created_at` in Asia/Jakarta | **Use this for every date filter and group-by** |
 | `updated_at` | timestamptz | `orders.updated_at` | Last status change |
+| `days_ago` | int | today (WIB) − `order_date_wib` | `0` today, `1` yesterday. Filter "last 30 days" as `days_ago <= 30` |
+
+### `analytics.customers` — one row per customer account, no personal data
+
+| Column | Type | From | Meaning |
+| --- | --- | --- | --- |
+| `customer_id` | bigint | `customers.id` | Customer key |
+| `city` | text | `customers.city` | Account city (nullable) |
+| `signup_date_wib` | date | `created_at` in Asia/Jakarta | Sign-up day in WIB |
+
+A staging view: metric views read customers through it. For customer metrics use `customer_first_order`.
 
 ### `analytics.order_items` — one row per order line, with its order's date and paid flag
 
@@ -177,6 +193,7 @@ The base of every revenue number.
 | `quantity` | int | Units |
 | `price_idr` | numeric | Unit price |
 | `line_total_idr` | numeric | `quantity * price_idr` |
+| `days_ago` | int | Copied from the order |
 
 ### `analytics.daily_sales` — one row per WIB day **that has at least one paid order**
 
@@ -186,6 +203,7 @@ The base of every revenue number.
 | `paid_orders` | bigint | Count of paid orders |
 | `revenue_idr` | numeric | Sum of `total_idr` of paid orders. **The** revenue number |
 | `aov_idr` | numeric | `revenue_idr / paid_orders`, rounded to whole rupiah |
+| `days_ago` | int | Today (WIB) minus the day |
 
 Days with no paid orders have no row. For a continuous chart, join to `generate_series` of dates. For AOV over a period, compute `sum(revenue_idr) / sum(paid_orders)`; do not average the daily `aov_idr`.
 
@@ -199,6 +217,8 @@ Days with no paid orders have no row. For a continuous chart, join to `generate_
 | `first_paid_order_date_wib` | date | Day of the first paid order. `NULL` if they never paid. Drives **New customer** |
 | `last_paid_order_date_wib` | date | Day of the latest paid order, as of now. `NULL` if never paid |
 | `paid_orders` | bigint | Paid orders ever. `0` if never paid. `>= 2` means **Repeat customer** |
+| `first_paid_week_start` | date | Monday of the first paid order's week. `NULL` if never paid |
+| `days_since_first_order` | int | Today (WIB) minus `first_paid_order_date_wib`. `NULL` if never paid |
 
 `last_paid_order_date_wib` and `paid_orders` describe today, not a past month. For "active as of the end of October", count from `analytics.orders` with a date filter instead.
 
@@ -247,6 +267,9 @@ Revenue = paying customers × orders per customer × AOV, and how much of the ch
 | `customers_effect_idr` | numeric | Part of the change from more or fewer paying customers |
 | `frequency_effect_idr` | numeric | Part of the change from orders per customer |
 | `aov_effect_idr` | numeric | Part of the change from average order value. The three effects add up exactly to `revenue_change_idr` |
+| `revenue_growth_pct` | numeric | Change versus the previous month, %. Empty for the current month |
+| `is_last_complete_month` | boolean | True for last month |
+| `months_ago` | int | `0` this month, `1` last month. "Last 12 complete months" is `is_complete_month AND months_ago <= 12` |
 
 Do not add city effects to get the company effects: city *changes* add up to the company change, but each driver's company effect also includes the shift of revenue between cities with different AOVs. Read company effects from the `All cities` row.
 
@@ -273,16 +296,13 @@ Built on the views above so that any BI tool only selects and filters (see [`doc
 
 | View | Grain | Columns |
 | --- | --- | --- |
-| `analytics.exec_kpis_monthly` | Complete month, company | `month_start`, `revenue_idr`, `paid_orders`, `aov_idr`, `paying_customers`, `new_customers`, `cancellation_rate_pct`; change vs the previous month: `revenue_change_pct`, `paid_orders_change_pct`, `aov_change_pct`, `paying_customers_change_pct`, `new_customers_change_pct`, `cancellation_rate_change_pts` (percentage points); `is_last_complete_month` |
+| `analytics.exec_kpis_monthly` | Complete month, company | `month_start`, `revenue_idr`, `paid_orders`, `aov_idr`, `paying_customers`, `new_customers`, `cancellation_rate_pct`; change vs the previous month: `revenue_change_pct`, `paid_orders_change_pct`, `aov_change_pct`, `paying_customers_change_pct`, `new_customers_change_pct`, `cancellation_rate_change_pts` (percentage points); `is_last_complete_month`; `months_ago` |
 | `analytics.revenue_bridge_monthly` | Complete month × city × step | `month_start`, `city`, `is_company_total`, `step_order` (1-4), `step` (previous revenue, then the three drivers), `amount_idr`, `is_last_complete_month`. Steps add up to the month's revenue |
 | `analytics.city_scorecard_30d` | City + 'All cities', last 30 days incl. today | `revenue_30d_idr`, `revenue_growth_pct` (vs the 31 days before), `revenue_share_pct` (of the company), `paid_orders_30d`, `aov_30d_idr`, `active_customers_30d`, `new_customers_30d`, `repeat_rate_pct` |
 | `analytics.city_order_outcomes_30d` | City + 'All cities', last 30 days | `orders_created`, `paid_pct`, `cancelled_pct`, `pending_pct`, `refunded_pct`, `cancelled_value_idr` |
 | `analytics.customer_segment_summary` | City × segment + 'All cities' | `segment`, `segment_rank`, `segment_group`, `customers`, `customers_share_pct` and `revenue_share_pct` (within the city or company), `lifetime_revenue_idr`, `high_value_customers`, `avg_paid_orders`, `avg_days_since_last_order`, `recommended_action` |
 | `analytics.customer_health` | City + 'All cities', now | `paying_customers`, `active_customers_30d`, `repeat_customers`, `repeat_rate_pct` |
-
 | `analytics.dim_city` | City + 'All cities' | `city`, `is_company_total`, `sort_order`. The dimension a BI tool relates to each view's `city`, so one city filter drives a whole report |
-
-`analytics.revenue_drivers_monthly` also has `revenue_growth_pct` (change versus the previous month, empty for the current month) and `is_last_complete_month`.
 
 ### `analytics.stock_levels` — one row per SKU per warehouse, now
 
@@ -293,6 +313,7 @@ Built on the views above so that any BI tool only selects and filters (see [`doc
 | `on_hand` | int | Units now |
 | `is_low_stock` | boolean | `on_hand < 20`, the agreed threshold |
 | `updated_at` | timestamptz | Last update |
+| `updated_at_wib` | timestamp | Last update in WIB, whole seconds, for display |
 
 ## How to join
 
@@ -350,7 +371,7 @@ FROM analytics.stock_levels AS s
 LEFT JOIN (
     SELECT sku, sum(quantity) AS units_30d
     FROM analytics.order_items
-    WHERE is_paid AND order_date_wib > (now() AT TIME ZONE 'Asia/Jakarta')::date - 30
+    WHERE is_paid AND days_ago <= 30
     GROUP BY sku
 ) AS v ON s.sku = v.sku
 WHERE s.is_low_stock

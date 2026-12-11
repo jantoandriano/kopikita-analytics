@@ -17,7 +17,7 @@ public.* ──▶ analytics.* metric views ──▶ analytics.* serving views 
 | Part | Where |
 | --- | --- |
 | Metric definitions | [`METRICS.md`](../METRICS.md) |
-| Metric and serving views | [`db/01_analytics_views.sql`](../db/01_analytics_views.sql) |
+| Metric and serving views | [`db/views/`](../db/views/) (staging, metrics, serving) |
 | Data tests that prove the numbers | [`tests/sql/`](../tests/sql/) |
 | Read-only role and its guardrails | [`db/02_readonly_role.sql`](../db/02_readonly_role.sql) |
 
@@ -78,6 +78,10 @@ Column meanings are in [`docs/SCHEMA.md`](SCHEMA.md).
   serving view.
 - **Dates are WIB already.** Use `month_start`, `order_date_wib` and friends; do not convert
   `ordered_at` yourself.
+- **"Last N days" and "last N months" are filters on view columns:** `days_ago <= 30`
+  (0 = today in WIB), `months_ago <= 12` (0 = this month), `is_last_complete_month`. Do not
+  build relative-date logic in the tool. With an extract, these columns are as of the last
+  refresh, so refresh at least daily.
 - **A number that no view provides goes into a view**, through a pull request with `METRICS.md`
   and a data test, not into a calculated field. That is what keeps every tool in agreement.
 

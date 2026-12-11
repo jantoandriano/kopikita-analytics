@@ -7,13 +7,12 @@ WITH candidates AS (
     -- Company rows, plus the picked city's rows when the City filter is set.
     SELECT
         d.*,
-        bool_or(NOT d.is_company_total) OVER () AS city_picked
+        max(CASE WHEN d.is_company_total THEN 0 ELSE 1 END) OVER () = 1 AS city_picked
     FROM analytics.revenue_drivers_monthly AS d
     WHERE
         (d.is_company_total [[OR d.city = {{city}}]])
         AND d.is_complete_month
-        AND d.month_start
-        >= (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta')::date) - interval '12 months')::date
+        AND d.months_ago <= 12
 )
 
 SELECT
@@ -27,5 +26,5 @@ SELECT
     c.orders_per_customer AS "Orders per customer",
     c.aov_idr AS "AOV (IDR)"
 FROM candidates AS c
-WHERE c.is_company_total = NOT c.city_picked
+WHERE c.is_company_total <> c.city_picked
 ORDER BY c.month_start DESC;

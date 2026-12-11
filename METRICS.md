@@ -1,6 +1,6 @@
 # Metric definitions
 
-These are the definitions everyone uses: founders, marketing, finance and ops. Each metric is implemented once, as a view in the `analytics` schema (`db/01_analytics_views.sql`). To change a definition, change this file and the view in the same pull request, and tag the metric's owner.
+These are the definitions everyone uses: founders, marketing, finance and ops. Each metric is implemented once, as a view in the `analytics` schema (`db/views/`). To change a definition, change this file and the view in the same pull request, and tag the metric's owner.
 
 All dates are in **WIB (Asia/Jakarta)**. All money is in **IDR**, including tax, excluding shipping.
 

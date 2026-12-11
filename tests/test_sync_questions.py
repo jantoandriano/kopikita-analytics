@@ -102,9 +102,7 @@ def test_questions_are_thin_so_any_bi_tool_gets_the_same_numbers():
     for path in sorted((ROOT / "queries").glob("*.sql")):
         body = strip_comments_and_strings(path.read_text())
         found = METRIC_MATHS.findall(body)
-        assert not found, (
-            f"{path.name} computes {found}: move it into a view in db/01_analytics_views.sql"
-        )
+        assert not found, f"{path.name} computes {found}: move it into a view in db/views/"
 
 
 def test_thin_check_catches_a_ratio():
@@ -113,3 +111,42 @@ def test_thin_check_catches_a_ratio():
         "SELECT '1/2' AS label, revenue / nullif(orders, 0) AS \"Lag (days)\" FROM t"
     )
     assert METRIC_MATHS.findall(strip_comments_and_strings(sql)) == ["/", "nullif("]
+
+
+# Database-specific SQL that keeps a question from moving to another engine (BigQuery, Snowflake).
+# Date windows come from view columns instead: days_ago, months_ago, is_last_complete_month.
+ENGINE_SPECIFIC = re.compile(
+    r"\bnow\s*\(|\bcurrent_date\b|\binterval\b|\bat\s+time\s+zone\b|::|\bdate_trunc\s*\("
+    r"|\bbool_(?:or|and)\s*\(|\bgenerate_series\s*\(|\bfilter\s*\(\s*where\b|=\s*not\b",
+    re.I,
+)
+# Checks the replica itself, so it is Postgres-only by nature; replaced in Stage 2.
+ENGINE_SPECIFIC_ALLOWED = {"ops_replica_lag.sql"}
+
+
+def test_questions_use_no_engine_specific_sql():
+    """A question filters on view columns only, so moving to a warehouse means porting the
+    views, not every dashboard. Column labels in double quotes are the one known exception."""
+    for path in sorted((ROOT / "queries").glob("*.sql")):
+        if path.name in ENGINE_SPECIFIC_ALLOWED:
+            continue
+        found = ENGINE_SPECIFIC.findall(strip_comments_and_strings(path.read_text()))
+        assert not found, (
+            f"{path.name} uses {found}: filter on a view column such as days_ago or months_ago"
+        )
+
+
+def test_engine_specific_check_catches_date_maths():
+    sql = "SELECT 1 FROM t WHERE d >= (now() AT TIME ZONE 'Asia/Jakarta')::date - interval '1 day'"
+    found = ENGINE_SPECIFIC.findall(strip_comments_and_strings(sql))
+    assert [f.lower() for f in found] == ["now(", "at time zone", "::", "interval"]
+
+
+def test_only_the_staging_layer_reads_app_tables():
+    """Layers as in dbt: staging reads public.*, metric and serving views read analytics.* only."""
+    views = sorted((ROOT / "db" / "views").glob("*.sql"))
+    assert [p.name for p in views] == ["01_staging.sql", "02_metrics.sql", "03_serving.sql"]
+    for path in views:
+        body = re.sub(r"--[^\n]*", "", path.read_text())
+        reads_public = re.search(r"\bpublic\.", body) is not None
+        assert reads_public == (path.name == "01_staging.sql"), path.name

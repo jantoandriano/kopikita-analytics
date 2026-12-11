@@ -41,7 +41,7 @@ test:
 	pytest -q
 
 lint:
-	sqlfluff lint queries db/01_analytics_views.sql tests/sql
+	sqlfluff lint queries db/views tests/sql
 	ruff check . && ruff format --check .
 	python metabase/sync_questions.py --dry-run
 	python metabase/dashboards.py import --dry-run

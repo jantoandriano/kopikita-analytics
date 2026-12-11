@@ -24,7 +24,7 @@ Python 3.11+, dependencies in a venv (`pip install -r requirements.txt`; the PDF
 | Data tests (invariants + golden fixtures in a scratch DB) | `make datatest` | `python scripts/run_data_tests.py --ro-dsn "postgresql://metabase_ro:localdev@localhost:5432/kopikita" --admin-dsn "postgresql://app:localdev@localhost:5432/kopikita"` |
 | Unit tests | `make test` | `pytest -q` |
 | Single test | | `pytest tests/test_sync_questions.py::test_payload_is_a_native_question -q` |
-| Lint (same as CI) | `make lint` | `sqlfluff lint queries db/01_analytics_views.sql tests/sql`, `ruff check .`, `ruff format --check .`, `python metabase/sync_questions.py --dry-run` |
+| Lint (same as CI) | `make lint` | `sqlfluff lint queries db/views tests/sql`, `ruff check .`, `ruff format --check .`, `python metabase/sync_questions.py --dry-run` |
 | Push questions, then dashboards, to Metabase | `make sync` | `python metabase/sync_questions.py`, `python metabase/dashboards.py import` (needs `METABASE_URL`, `METABASE_API_KEY`) |
 | Write UI dashboard changes to Git | `make dashboards-export` | `python metabase/dashboards.py export` |
 | Load realistic data (Olist, local only) | | `python scripts/load_olist.py <folder with Olist CSVs>`; back to dummy data: `--restore-dummy` |
@@ -36,14 +36,15 @@ Local connection strings: admin `postgresql://app:localdev@localhost:5432/kopiki
 
 ```
 public.* (app tables, PII, owned by app team)
-   └─> analytics.* views (db/01_analytics_views.sql)  ← only thing metabase_ro can SELECT
+   └─> analytics.* views (db/views/: 01_staging → 02_metrics → 03_serving)  ← only thing metabase_ro can SELECT
          └─> queries/*.sql  ──sync_questions.py──>  Metabase cards  ──dashboards.py──>  dashboards (metabase/dashboards/*.json)
                      └─> scripts/check_queries.py (CI)     reports/build_exec_report.py (PDF)
 ```
 
-- **`analytics.orders` is the root view.** It defines `is_paid` (`status = 'paid'`) and `order_date_wib` (UTC → Asia/Jakarta). Every other order-based view builds on it, so changing those two rules changes every number.
+- **`analytics.orders` is the root view.** It defines `is_paid` (`status = 'paid'`), `order_date_wib` (UTC → Asia/Jakarta) and `days_ago` (0 = today in WIB). Every other order-based view builds on it, so changing those rules changes every number.
+- **Views are layered like dbt models**, one file per layer, applied in name order: `01_staging.sql` (one view per app table; the only file that may read `public.*`, enforced by a test), `02_metrics.sql` (metric views from METRICS.md), `03_serving.sql` (final numbers per dashboard). A view reads its own layer or lower layers only.
 - **Views run with their owner's privileges**, which is how `metabase_ro` reads views without any grant on `public` tables. `db/02_readonly_role.sql` sets the guardrails (read-only transactions, 60 s timeout, 10 connections) and is idempotent; it is applied on the primary and replicates. It creates one role per BI tool: `-v role_name=<tool>_ro -v role_password=...` (default `metabase_ro`; `-v metabase_password=` still works).
-- **Views and the role are applied on the primary** by the app team's migrations, never on the replica. All views are `CREATE OR REPLACE`.
+- **Views and the role are applied on the primary** by the app team's migrations, never on the replica. All views are `CREATE OR REPLACE`, so a new column goes at the end of a view (Postgres cannot reorder or rename view columns in place).
 - **`db/dev_seed.sql` is the CI contract with the app schema.** It must mirror the app's real table definitions; CI builds seed → views → role, then runs every query as `metabase_ro` and asserts it cannot read `public.customers`.
 
 ### Saved questions and sync
@@ -58,10 +59,11 @@ public.* (app tables, PII, owned by app team)
 
 ## Rules when writing SQL here
 
-- Questions in `queries/` stay thin: select, filter, sort, plain sums/counts. Ratios, shares, growth and period comparisons go into a serving view in `db/01_analytics_views.sql` (`tests/test_sync_questions.py` fails on `/`, `nullif(`, `lag(` and similar in a question). This keeps the numbers identical in any BI tool ([docs/bi_tools.md](docs/bi_tools.md)).
+- Questions in `queries/` stay thin: select, filter, sort, plain sums/counts. Ratios, shares, growth and period comparisons go into a serving view in `db/views/03_serving.sql` (`tests/test_sync_questions.py` fails on `/`, `nullif(`, `lag(` and similar in a question). This keeps the numbers identical in any BI tool ([docs/bi_tools.md](docs/bi_tools.md)).
 
 - Read `analytics.*` only; revenue = paid orders only; group by `order_date_wib`, never `ordered_at::date`.
-- A number no view provides goes into a view in `db/01_analytics_views.sql` (and `METRICS.md` first), not into a question's SQL.
+- A number no view provides goes into a view in `db/views/` (and `METRICS.md` first), not into a question's SQL.
+- Questions use no database-specific SQL, so they survive a move to a warehouse: date windows filter on view columns (`days_ago <= 30`, `months_ago <= 12`, `is_last_complete_month`), never `now()`, `interval`, `::` or `AT TIME ZONE` (`tests/test_sync_questions.py` enforces it; `ops_replica_lag.sql` is the one exception). Double-quoted column labels are the only dialect detail left.
 - Never expose `email`, `phone` or `address_line` in a view.
 - Do not raise the 60 s statement timeout to fix a slow query; add a date filter or ask for an index on the primary.
 - Avoid the orders × order_items fan-out: sum `orders.total_idr` and item lines in separate subqueries.

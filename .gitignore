@@ -7,3 +7,7 @@ metabase/backups/
 manual_exports/*.csv
 !manual_exports/*_template.csv
 reports/out/
+# Power BI project: local settings and the data cache stay out of Git
+powerbi/**/.pbi/localSettings.json
+powerbi/**/.pbi/cache.abf
+*.pbix

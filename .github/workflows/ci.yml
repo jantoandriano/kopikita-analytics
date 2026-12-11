@@ -45,6 +45,7 @@ jobs:
           psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -f db/01_analytics_views.sql
           psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -v metabase_password=ci -f db/02_readonly_role.sql
           psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -v role_name=tableau_ro -v role_password=ci -f db/02_readonly_role.sql
+          psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -v role_name=powerbi_ro -v role_password=ci -f db/02_readonly_role.sql
 
       - name: Run every query as metabase_ro
         run: python scripts/check_queries.py "postgresql://metabase_ro:ci@localhost:5432/kopikita"
@@ -57,7 +58,7 @@ jobs:
 
       - name: Every BI role reads the views, but not raw tables, and cannot write
         run: |
-          for role in metabase_ro tableau_ro; do
+          for role in metabase_ro tableau_ro powerbi_ro; do
             dsn="postgresql://$role:ci@localhost:5432/kopikita"
             psql "$dsn" -v ON_ERROR_STOP=1 -c "SELECT 1 FROM analytics.exec_kpis_monthly LIMIT 1"
             if psql "$dsn" -c "SELECT email FROM public.customers LIMIT 1"; then

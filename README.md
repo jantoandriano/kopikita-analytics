@@ -143,6 +143,7 @@ Some concerns span every stage. The book calls them "undercurrents":
 | `scripts/load_olist.py` | Loads the public Olist dataset (~98k real orders) into the local database for realistic testing |
 | `docs/SCHEMA.md` | Tables, views, joins, column meanings and what the data cannot answer |
 | `docs/bi_tools.md` | Connecting Tableau, Power BI or another BI tool to the same views, with its own role |
+| `powerbi/` | The Power BI version of the dashboards (`.pbip`, in Git) and its build guide |
 | `docs/runbook.md` | What to do when something goes wrong, and the signals that mean it is time for Stage 2 |
 | `HOW_IT_WORKS.md` | How the pieces fit: data flow, guardrails, sync, CI, report |
 | `CLAUDE.md` | Commands and rules for AI coding assistants working in this repo |

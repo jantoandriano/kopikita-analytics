@@ -207,7 +207,8 @@ SELECT
     revenue_1 - revenue_0 - customers_effect_idr - frequency_effect_idr AS aov_effect_idr,
     CASE
         WHEN is_complete THEN round(100.0 * (revenue_1 - revenue_0) / nullif(revenue_0, 0), 1)
-    END AS revenue_growth_pct
+    END AS revenue_growth_pct,
+    month_start = (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta')::date) - interval '1 month')::date AS is_last_complete_month
 FROM effects;
 
 COMMENT ON VIEW analytics.revenue_drivers_monthly IS
@@ -407,7 +408,8 @@ SELECT
     d.is_company_total,
     v.step_order,
     v.step,
-    v.amount_idr
+    v.amount_idr,
+    d.is_last_complete_month
 FROM analytics.revenue_drivers_monthly AS d
 CROSS JOIN
     LATERAL (
@@ -437,20 +439,45 @@ outcomes AS (
         sum(cancelled_orders) AS cancelled_orders
     FROM analytics.order_outcomes_daily
     GROUP BY date_trunc('month', order_date_wib)::date
+),
+
+monthly AS (
+    SELECT
+        d.month_start,
+        d.revenue_idr,
+        d.paid_orders,
+        d.aov_idr,
+        d.paying_customers,
+        coalesce(n.new_customers, 0) AS new_customers,
+        round(100.0 * o.cancelled_orders / nullif(o.orders_created, 0), 2) AS cancellation_rate_pct,
+        d.is_last_complete_month
+    FROM analytics.revenue_drivers_monthly AS d
+    LEFT JOIN new_customers AS n ON d.month_start = n.month_start
+    LEFT JOIN outcomes AS o ON d.month_start = o.month_start
+    WHERE d.is_company_total AND d.is_complete_month
 )
 
+-- Change versus the previous month for each KPI, so no BI tool has to compute it. The
+-- cancellation rate changes in percentage points (1.09% vs 0.62% is +0.47 points).
 SELECT
-    d.month_start,
-    d.revenue_idr,
-    d.paid_orders,
-    d.aov_idr,
-    d.paying_customers,
-    coalesce(n.new_customers, 0) AS new_customers,
-    round(100.0 * o.cancelled_orders / nullif(o.orders_created, 0), 2) AS cancellation_rate_pct
-FROM analytics.revenue_drivers_monthly AS d
-LEFT JOIN new_customers AS n ON d.month_start = n.month_start
-LEFT JOIN outcomes AS o ON d.month_start = o.month_start
-WHERE d.is_company_total AND d.is_complete_month;
+    month_start,
+    revenue_idr,
+    paid_orders,
+    aov_idr,
+    paying_customers,
+    new_customers,
+    cancellation_rate_pct,
+    round(100.0 * (revenue_idr / nullif(lag(revenue_idr) OVER w, 0) - 1), 1) AS revenue_change_pct,
+    round(100.0 * (paid_orders::numeric / nullif(lag(paid_orders) OVER w, 0) - 1), 1) AS paid_orders_change_pct,
+    round(100.0 * (aov_idr / nullif(lag(aov_idr) OVER w, 0) - 1), 1) AS aov_change_pct,
+    round(100.0 * (paying_customers::numeric / nullif(lag(paying_customers) OVER w, 0) - 1), 1)
+        AS paying_customers_change_pct,
+    round(100.0 * (new_customers::numeric / nullif(lag(new_customers) OVER w, 0) - 1), 1)
+        AS new_customers_change_pct,
+    cancellation_rate_pct - lag(cancellation_rate_pct) OVER w AS cancellation_rate_change_pts,
+    is_last_complete_month
+FROM monthly
+WINDOW w AS (ORDER BY month_start);
 
 -- Customer segments per city and for the company: size, shares within that scope, and the
 -- recommended action. Shares are of the scope (a city, or 'All cities').
@@ -534,6 +561,26 @@ SELECT
     ) AS repeat_rate_pct
 FROM base
 GROUP BY GROUPING SETS ((city), ());
+
+-- Every city once, plus 'All cities': the dimension a BI tool relates to each serving view's
+-- city column, so one city filter drives a whole report (Power BI, Tableau relationships).
+CREATE OR REPLACE VIEW analytics.dim_city AS
+WITH cities AS (
+    SELECT DISTINCT
+        coalesce(city, 'Unknown') AS city,
+        FALSE AS is_company_total
+    FROM analytics.customer_first_order
+    UNION ALL
+    SELECT
+        'All cities' AS city,
+        TRUE AS is_company_total
+)
+
+SELECT
+    city,
+    is_company_total,
+    row_number() OVER (ORDER BY is_company_total DESC, city) AS sort_order
+FROM cities;
 
 -- Stock on hand with the agreed low-stock threshold.
 CREATE OR REPLACE VIEW analytics.stock_levels AS

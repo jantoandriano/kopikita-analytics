@@ -35,8 +35,8 @@ as code) and `make demo`.
    ```
 
    One role per tool shows which tool runs which query (`pg_stat_activity.usename`) and lets
-   you switch one tool off without touching the others. CI creates `metabase_ro` and
-   `tableau_ro` and checks that each reads the views, cannot read `public.customers` and cannot
+   you switch one tool off without touching the others. CI creates `metabase_ro`, `tableau_ro`
+   and `powerbi_ro` and checks that each reads the views, cannot read `public.customers` and cannot
    write.
 
 2. **Open the network path.** Metabase runs next to the replica. Cloud tools (Tableau Cloud,
@@ -53,7 +53,8 @@ as code) and `make demo`.
 
 | Dashboard need | View | Grain |
 | --- | --- | --- |
-| Headline KPI tiles | `analytics.exec_kpis_monthly` | Complete month, company |
+| One city filter for the whole report | `analytics.dim_city` | City, plus 'All cities'; relate it to each view's `city` |
+| Headline KPI tiles | `analytics.exec_kpis_monthly` (values, `*_change_pct`, `is_last_complete_month`) | Complete month, company |
 | Revenue and growth by month | `analytics.revenue_drivers_monthly` (`revenue_growth_pct`) | Month × city, plus 'All cities' |
 | Why revenue changed (waterfall) | `analytics.revenue_bridge_monthly` | Month × city × step (sort by `step_order`) |
 | City scorecard | `analytics.city_scorecard_30d` | City, plus 'All cities' |
@@ -86,6 +87,6 @@ Column meanings are in [`docs/SCHEMA.md`](SCHEMA.md).
 | --- | --- |
 | Metabase | `metabase/dashboards/*.json` via `make dashboards-export` (this repo) |
 | Tableau | Save as `.twb` (XML) and commit it; `.twbx` packages data and is binary |
-| Power BI | Save as a Power BI project (`.pbip`): text files that diff well |
+| Power BI | Save as a Power BI project (`.pbip`): text files that diff well. This repo's Power BI version and its build guide: [`powerbi/`](../powerbi/README.md) |
 | Apache Superset | `superset export-dashboards` produces YAML, close to this repo's approach |
 | Looker | LookML is code by design; it can sit on top of these views |

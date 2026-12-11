@@ -80,7 +80,7 @@ All views use `CREATE OR REPLACE`, so the file can be re-run as a migration with
 
 **Why can the role read views but not the tables behind them?** A Postgres view runs with the privileges of its *owner* (the app's migration user), not of the person querying it. So `metabase_ro` can `SELECT` from `analytics.orders`, which reads `public.orders` on its behalf, but `SELECT email FROM public.customers` fails with "permission denied". Personal data stays out because the views simply do not select those columns.
 
-**One role per BI tool.** The script takes the role name: `-v role_name=tableau_ro -v role_password=...` creates a second role with exactly the same guardrails (the default is `metabase_ro`, and the old `-v metabase_password=...` still works). CI creates `metabase_ro` and `tableau_ro` and checks that each reads the views, cannot read `public.customers` and cannot write.
+**One role per BI tool.** The script takes the role name: `-v role_name=tableau_ro -v role_password=...` creates a second role with exactly the same guardrails (the default is `metabase_ro`, and the old `-v metabase_password=...` still works). CI creates `metabase_ro`, `tableau_ro` and `powerbi_ro` and checks that each reads the views, cannot read `public.customers` and cannot write.
 
 `ALTER DEFAULT PRIVILEGES` makes new views in `analytics` readable by `metabase_ro` without re-running the grant. Note that it only covers views created by the same database user that ran the role script. If the app's migration tool connects as a different user, re-run [`db/02_readonly_role.sql`](db/02_readonly_role.sql) after adding a new view (it is safe to re-run).
 

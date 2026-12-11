@@ -125,6 +125,7 @@ Some concerns span every stage. The book calls them "undercurrents":
 - **App database:** batch extracts from the replica, or change data capture (CDC), which usually reads from the primary.
 - **External sources** (Google Ads, Midtrans, POS, GoFood/GrabFood): pulled from their API, webhooks or exports straight into the warehouse's raw tables. A replica only applies to databases we own.
 - **Transformation:** each view becomes a dbt model. `db/views/` is already split the dbt way: staging (the only layer that reads app tables), metrics, serving. A test keeps it that way.
+- **Design:** [`docs/stage2_gcp.md`](docs/stage2_gcp.md) proposes BigQuery on GCP: architecture, SQL port, guardrails, cost, migration plan and risks.
 - **Unchanged:** `METRICS.md` definitions, the hand-computed golden answers, and the questions' logic. Questions use no database-specific SQL (date windows are view columns like `days_ago` and `months_ago`, and a test enforces it), so moving them means changing the column-label quotes, not rewriting them.
 
 ### What is in here
@@ -145,6 +146,7 @@ Some concerns span every stage. The book calls them "undercurrents":
 | `docs/bi_tools.md` | Connecting Tableau, Power BI or another BI tool to the same views, with its own role |
 | `powerbi/` | The Power BI version of the dashboards (`.pbip`, in Git) and its build guide |
 | `docs/runbook.md` | What to do when something goes wrong, and the signals that mean it is time for Stage 2 |
+| `docs/stage2_gcp.md` | Design proposal for Stage 2: a BigQuery warehouse on GCP, not built yet |
 | `HOW_IT_WORKS.md` | How the pieces fit: data flow, guardrails, sync, CI, report |
 | `CLAUDE.md` | Commands and rules for AI coding assistants working in this repo |
 

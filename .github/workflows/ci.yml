@@ -39,11 +39,12 @@ jobs:
       - name: Every dashboard uses only questions from queries/ and links to known dashboards
         run: python metabase/dashboards.py import --dry-run
 
-      - name: Build the app schema, views and read-only role
+      - name: Build the app schema, views and one read-only role per BI tool
         run: |
           psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -f db/dev_seed.sql
           psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -f db/01_analytics_views.sql
           psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -v metabase_password=ci -f db/02_readonly_role.sql
+          psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -v role_name=tableau_ro -v role_password=ci -f db/02_readonly_role.sql
 
       - name: Run every query as metabase_ro
         run: python scripts/check_queries.py "postgresql://metabase_ro:ci@localhost:5432/kopikita"
@@ -54,8 +55,15 @@ jobs:
           --ro-dsn "postgresql://metabase_ro:ci@localhost:5432/kopikita"
           --admin-dsn "$ADMIN_DSN"
 
-      - name: metabase_ro cannot read raw tables
+      - name: Every BI role reads the views, but not raw tables, and cannot write
         run: |
-          if psql "postgresql://metabase_ro:ci@localhost:5432/kopikita" -c "SELECT email FROM public.customers LIMIT 1"; then
-            echo "metabase_ro can read raw personal data" && exit 1
-          fi
+          for role in metabase_ro tableau_ro; do
+            dsn="postgresql://$role:ci@localhost:5432/kopikita"
+            psql "$dsn" -v ON_ERROR_STOP=1 -c "SELECT 1 FROM analytics.exec_kpis_monthly LIMIT 1"
+            if psql "$dsn" -c "SELECT email FROM public.customers LIMIT 1"; then
+              echo "$role can read raw personal data" && exit 1
+            fi
+            if psql "$dsn" -c "CREATE TABLE analytics.should_fail (a int)"; then
+              echo "$role can write" && exit 1
+            fi
+          done

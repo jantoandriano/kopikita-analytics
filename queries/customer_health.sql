@@ -2,14 +2,11 @@
 -- owner: marketing
 -- answers: How many customers are active, and how many come back?
 -- metric: Active customer (30d), Repeat customer (METRICS.md)
+-- note: Reads the company row of analytics.customer_health.
 SELECT
-    count(*) FILTER (WHERE paid_orders >= 1) AS "Customers with a paid order",
-    count(*) FILTER (
-        WHERE last_paid_order_date_wib >= (now() AT TIME ZONE 'Asia/Jakarta')::date - 30
-    ) AS "Active customers (30d)",
-    count(*) FILTER (WHERE paid_orders >= 2) AS "Repeat customers",
-    round(
-        100.0 * count(*) FILTER (WHERE paid_orders >= 2)
-        / nullif(count(*) FILTER (WHERE paid_orders >= 1), 0), 1
-    ) AS "Repeat rate (%)"
-FROM analytics.customer_first_order;
+    paying_customers AS "Customers with a paid order",
+    active_customers_30d AS "Active customers (30d)",
+    repeat_customers AS "Repeat customers",
+    repeat_rate_pct AS "Repeat rate (%)"
+FROM analytics.customer_health
+WHERE is_company_total;

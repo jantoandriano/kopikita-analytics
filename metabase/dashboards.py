@@ -217,7 +217,9 @@ def export(mb: Metabase, cfg: dict) -> None:
     for d in dashboards:
         spec = to_portable(d, card_keys, keys)
         path = FOLDER / f"{keys[d['id']]}.json"
-        path.write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        path.write_text(
+            json.dumps(spec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
+        )
         print(f"exported  {d['name']!r} -> {path.relative_to(ROOT)}")
 
 

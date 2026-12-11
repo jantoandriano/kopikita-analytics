@@ -1,0 +1,3 @@
+# The build needs requirements.txt only; the repo itself is mounted at run time.
+*
+!requirements.txt

@@ -39,6 +39,20 @@ jobs:
       - name: Every dashboard uses only questions from queries/ and links to known dashboards
         run: python metabase/dashboards.py import --dry-run
 
+      - name: The production and demo Compose files and the demo Caddyfile are valid
+        env:
+          DEMO_DOMAIN: demo.example.com
+          APP_DB_PASSWORD: ci
+          METABASE_RO_PASSWORD: ci
+          METABASE_DB_PASSWORD: ci
+          MB_ENCRYPTION_SECRET_KEY: ci
+        run: |
+          docker compose -f metabase/docker-compose.yml config -q
+          docker compose -f deploy/demo/docker-compose.yml --profile tools config -q
+          docker run --rm -e DEMO_DOMAIN -e "ADMIN_IPS=203.0.113.7/32" \
+            -v "$PWD/deploy/demo/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2.10 caddy adapt --config /etc/caddy/Caddyfile > /dev/null
+
       - name: Build the app schema, views and one read-only role per BI tool
         run: |
           psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -f db/dev_seed.sql

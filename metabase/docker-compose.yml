@@ -43,14 +43,23 @@ services:
   backup:
     image: postgres:16
     restart: unless-stopped
-    depends_on: [metabase-db]
+    depends_on:
+      metabase-db:
+        condition: service_healthy
     environment:
       PGPASSWORD: ${METABASE_DB_PASSWORD:?set in .env}
     volumes:
       - ./backups:/backups
+    # A failed dump leaves no file (never an empty one that looks like a backup) and is
+    # retried in a minute instead of a day.
     entrypoint: >
       sh -c 'while true; do
-        pg_dump -h metabase-db -U metabase -Fc metabase > /backups/metabase_$$(date +%F).dump;
+        f=/backups/metabase_$$(date +%F).dump;
+        if pg_dump -h metabase-db -U metabase -Fc metabase > $$f.tmp; then
+          mv $$f.tmp $$f;
+        else
+          rm -f $$f.tmp; echo "backup failed, retrying in 60 s" >&2; sleep 60; continue;
+        fi;
         find /backups -name "metabase_*.dump" -mtime +14 -delete;
         sleep 86400;
       done'

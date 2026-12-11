@@ -223,7 +223,9 @@ It only runs against localhost and finishes in about 15 seconds. `--restore-dumm
 
 - **metabase**: listens only on `127.0.0.1:3000`; a reverse proxy in front adds HTTPS and Google sign-in. `MB_ENCRYPTION_SECRET_KEY` encrypts the stored replica password. Reports use the Asia/Jakarta timezone, matching the views.
 - **metabase-db**: Postgres for Metabase's own data (users, dashboards, questions). The default H2 file is avoided because it corrupts easily.
-- **backup**: `pg_dump` of `metabase-db` once a day into `./backups`, keeping 14 days. Copy that folder off the VM. Dashboards are also in Git (`metabase/dashboards/`), so `make sync` can rebuild them on an empty Metabase.
+- **backup**: `pg_dump` of `metabase-db` once a day into `./backups`, keeping 14 days. A failed dump leaves no file and is retried a minute later. Copy that folder off the VM. Dashboards are also in Git (`metabase/dashboards/`), so `make sync` can rebuild them on an empty Metabase.
+
+The public portfolio demo ([`deploy/demo/`](deploy/demo/README.md)) reuses these three services through Compose `extends`, and adds a local Postgres with the Olist data in place of the replica, Caddy for HTTPS (sign-in allowed only from the owner's IP, public links open to all) and a nightly reload that keeps the shifted Olist dates ending this week.
 
 ## 8. Monthly executive report
 

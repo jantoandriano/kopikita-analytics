@@ -2,6 +2,8 @@
 dialect = postgres
 templater = placeholder
 max_line_length = 120
+# Lint every file, whatever its size (the default silently skips files over 20 KB).
+large_file_skip_byte_limit = 0
 # Column aliases with spaces ("Revenue (IDR)") are deliberate: they are Metabase labels.
 exclude_rules = RF05, RF06, AM04, AM06, ST06, ST09
 

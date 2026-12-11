@@ -146,6 +146,8 @@ outcomes AS (
     SELECT
         date_trunc('month', order_date_wib)::date AS month_start,
         sum(orders_created) AS orders_created,
+        sum(paid_orders) AS paid_orders,
+        sum(pending_orders) AS pending_orders,
         sum(cancelled_orders) AS cancelled_orders
     FROM analytics.order_outcomes_daily
     GROUP BY date_trunc('month', order_date_wib)::date
@@ -161,7 +163,10 @@ monthly AS (
         coalesce(n.new_customers, 0) AS new_customers,
         round(100.0 * o.cancelled_orders / nullif(o.orders_created, 0), 2) AS cancellation_rate_pct,
         d.is_last_complete_month,
-        d.months_ago
+        d.months_ago,
+        round(100.0 * (o.orders_created - o.paid_orders) / nullif(o.orders_created, 0), 2) AS not_paid_pct,
+        round(100.0 * (o.pending_orders + o.cancelled_orders) / nullif(o.orders_created, 0), 2)
+            AS pending_or_cancelled_pct
     FROM analytics.revenue_drivers_monthly AS d
     LEFT JOIN new_customers AS n ON d.month_start = n.month_start
     LEFT JOIN outcomes AS o ON d.month_start = o.month_start
@@ -187,7 +192,12 @@ SELECT
         AS new_customers_change_pct,
     cancellation_rate_pct - lag(cancellation_rate_pct) OVER w AS cancellation_rate_change_pts,
     is_last_complete_month,
-    months_ago
+    months_ago,
+    -- Share of the month's orders that did not become revenue (any status but paid), and the
+    -- part still recoverable or lost before payment (pending + cancelled). Same basis as the
+    -- cancellation rate: orders created in the month, by their status today.
+    not_paid_pct,
+    pending_or_cancelled_pct
 FROM monthly
 WINDOW w AS (ORDER BY month_start);
 
@@ -293,3 +303,238 @@ SELECT
     is_company_total,
     row_number() OVER (ORDER BY is_company_total DESC, city ASC) AS sort_order
 FROM cities;
+
+-- ---------------------------------------------------------------------------------------------
+-- Monthly report views: everything the executive PDF (reports/build_exec_report.py) shows, so
+-- the report only selects and formats. Month-grain views use revenue_drivers_monthly's company
+-- rows as the month calendar (every month from the first sale to the current one).
+-- ---------------------------------------------------------------------------------------------
+
+-- Every calendar day from the first sale to today, days without sales as zero, with the trailing
+-- 7-day average (the first 6 days of history average the days there are).
+CREATE OR REPLACE VIEW analytics.daily_revenue_trend AS
+WITH calendar AS (
+    SELECT d::date AS order_date_wib
+    FROM generate_series(
+        (SELECT min(order_date_wib) FROM analytics.daily_sales),
+        (now() AT TIME ZONE 'Asia/Jakarta')::date,
+        interval '1 day'
+    ) AS d
+),
+
+filled AS (
+    SELECT
+        c.order_date_wib,
+        coalesce(s.paid_orders, 0) AS paid_orders,
+        coalesce(s.revenue_idr, 0) AS revenue_idr
+    FROM calendar AS c
+    LEFT JOIN analytics.daily_sales AS s ON c.order_date_wib = s.order_date_wib
+)
+
+SELECT
+    order_date_wib,
+    date_trunc('month', order_date_wib)::date AS month_start,
+    paid_orders,
+    revenue_idr,
+    round(avg(revenue_idr) OVER (ORDER BY order_date_wib ROWS BETWEEN 6 PRECEDING AND CURRENT ROW), 0)
+        AS revenue_7d_avg_idr,
+    (now() AT TIME ZONE 'Asia/Jakarta')::date - order_date_wib AS days_ago
+FROM filled;
+
+-- Average daily revenue per ISO weekday (1 = Monday) in each month, over every calendar day of
+-- that weekday (days without sales count as zero), and how far above the month's weakest weekday.
+CREATE OR REPLACE VIEW analytics.weekday_sales_monthly AS
+WITH by_weekday AS (
+    SELECT
+        month_start,
+        extract(ISODOW FROM order_date_wib)::int AS iso_weekday,
+        count(*) AS calendar_days,
+        sum(revenue_idr) AS revenue_idr
+    FROM analytics.daily_revenue_trend
+    GROUP BY month_start, extract(ISODOW FROM order_date_wib)::int
+)
+
+SELECT
+    b.month_start,
+    b.iso_weekday,
+    b.calendar_days,
+    b.revenue_idr,
+    round(b.revenue_idr / b.calendar_days, 0) AS avg_daily_revenue_idr,
+    round(
+        100.0 * (
+            (b.revenue_idr / b.calendar_days)
+            / nullif(min(b.revenue_idr / b.calendar_days) OVER (PARTITION BY b.month_start), 0)
+            - 1
+        ),
+        0
+    ) AS pct_above_weakest_day,
+    m.is_complete_month,
+    m.months_ago
+FROM by_weekday AS b
+INNER JOIN analytics.revenue_drivers_monthly AS m
+    ON b.month_start = m.month_start AND m.is_company_total;
+
+-- Company customer health at the end of each month (the current month: today). Customers with a
+-- paid order so far, repeat customers so far, and active customers: a paid order in the 30 days
+-- before the as-of day, that day included (as Active customer (30d)).
+CREATE OR REPLACE VIEW analytics.customer_health_monthly AS
+WITH months AS (
+    SELECT
+        month_start,
+        least(
+            (month_start + interval '1 month' - interval '1 day')::date,
+            (now() AT TIME ZONE 'Asia/Jakarta')::date
+        ) AS as_of_date,
+        is_complete_month,
+        is_last_complete_month,
+        months_ago
+    FROM analytics.revenue_drivers_monthly
+    WHERE is_company_total
+),
+
+paid AS (
+    SELECT
+        customer_id,
+        order_date_wib,
+        row_number() OVER (PARTITION BY customer_id ORDER BY order_date_wib, order_id) AS paid_order_number
+    FROM analytics.orders
+    WHERE is_paid
+),
+
+-- Customers whose first, and whose second, paid order fell in each month.
+milestones AS (
+    SELECT
+        date_trunc('month', order_date_wib)::date AS month_start,
+        count(*) FILTER (WHERE paid_order_number = 1) AS first_orders,
+        count(*) FILTER (WHERE paid_order_number = 2) AS second_orders
+    FROM paid
+    WHERE paid_order_number <= 2
+    GROUP BY date_trunc('month', order_date_wib)::date
+),
+
+active AS (
+    SELECT
+        m.month_start,
+        count(DISTINCT p.customer_id) AS active_customers_30d
+    FROM months AS m
+    INNER JOIN paid AS p ON p.order_date_wib BETWEEN m.as_of_date - 30 AND m.as_of_date
+    GROUP BY m.month_start
+),
+
+to_date AS (
+    SELECT
+        m.month_start,
+        m.as_of_date,
+        sum(coalesce(s.first_orders, 0)) OVER w AS paying_customers_to_date,
+        sum(coalesce(s.second_orders, 0)) OVER w AS repeat_customers_to_date,
+        coalesce(a.active_customers_30d, 0) AS active_customers_30d,
+        m.is_complete_month,
+        m.is_last_complete_month,
+        m.months_ago
+    FROM months AS m
+    LEFT JOIN milestones AS s ON m.month_start = s.month_start
+    LEFT JOIN active AS a ON m.month_start = a.month_start
+    WINDOW w AS (ORDER BY m.month_start)
+)
+
+SELECT
+    month_start,
+    as_of_date,
+    paying_customers_to_date,
+    repeat_customers_to_date,
+    round(100.0 * repeat_customers_to_date / nullif(paying_customers_to_date, 0), 1) AS repeat_rate_pct,
+    active_customers_30d,
+    round(100.0 * active_customers_30d / nullif(paying_customers_to_date, 0), 1) AS active_share_pct,
+    is_complete_month,
+    is_last_complete_month,
+    months_ago
+FROM to_date;
+
+-- Orders created in each month by their status today, with each status's share of the month.
+CREATE OR REPLACE VIEW analytics.order_status_monthly AS
+WITH by_status AS (
+    SELECT
+        date_trunc('month', order_date_wib)::date AS month_start,
+        order_status,
+        count(*) AS orders,
+        sum(total_idr) AS value_idr
+    FROM analytics.orders
+    GROUP BY date_trunc('month', order_date_wib)::date, order_status
+)
+
+SELECT
+    b.month_start,
+    b.order_status,
+    b.orders,
+    b.value_idr,
+    round(100.0 * b.orders / sum(b.orders) OVER (PARTITION BY b.month_start), 2) AS share_pct,
+    m.is_complete_month,
+    m.months_ago
+FROM by_status AS b
+INNER JOIN analytics.revenue_drivers_monthly AS m
+    ON b.month_start = m.month_start AND m.is_company_total;
+
+-- Paid units and item revenue per SKU and month, next to the previous month (SKUs sold in only
+-- one of the two months included), with the change and the share of the month's product sales.
+CREATE OR REPLACE VIEW analytics.product_sales_monthly AS
+WITH by_month AS (
+    SELECT
+        date_trunc('month', order_date_wib)::date AS month_start,
+        sku,
+        sum(quantity) AS units,
+        sum(line_total_idr) AS revenue_idr
+    FROM analytics.order_items
+    WHERE is_paid
+    GROUP BY date_trunc('month', order_date_wib)::date, sku
+),
+
+paired AS (
+    SELECT
+        coalesce(c.month_start, (p.month_start + interval '1 month')::date) AS month_start,
+        coalesce(c.sku, p.sku) AS sku,
+        coalesce(c.units, 0) AS units,
+        coalesce(c.revenue_idr, 0) AS revenue_idr,
+        coalesce(p.revenue_idr, 0) AS prev_revenue_idr
+    FROM by_month AS c
+    FULL OUTER JOIN by_month AS p
+        ON c.sku = p.sku AND c.month_start = (p.month_start + interval '1 month')::date
+)
+
+SELECT
+    s.month_start,
+    s.sku,
+    s.units,
+    s.revenue_idr,
+    s.prev_revenue_idr,
+    round(100.0 * (s.revenue_idr / nullif(s.prev_revenue_idr, 0) - 1), 1) AS revenue_change_pct,
+    round(100.0 * s.revenue_idr / nullif(sum(s.revenue_idr) OVER (PARTITION BY s.month_start), 0), 2)
+        AS revenue_share_pct,
+    m.is_complete_month,
+    m.months_ago
+FROM paired AS s
+INNER JOIN analytics.revenue_drivers_monthly AS m
+    ON s.month_start = m.month_start AND m.is_company_total;
+
+-- Stock on hand with the sales pace: paid units over the last 30 days (today and the 29 days
+-- before, all warehouses together, as orders have no warehouse) and the days that stock lasts.
+CREATE OR REPLACE VIEW analytics.stock_outlook AS
+WITH sold AS (
+    SELECT
+        sku,
+        sum(quantity) AS units_sold_30d
+    FROM analytics.order_items
+    WHERE is_paid AND days_ago < 30
+    GROUP BY sku
+)
+
+SELECT
+    s.warehouse_id,
+    s.sku,
+    s.on_hand,
+    s.is_low_stock,
+    coalesce(v.units_sold_30d, 0) AS units_sold_30d,
+    round(coalesce(v.units_sold_30d, 0) / 30.0, 2) AS units_per_day,
+    -- Empty when the SKU sold nothing in 30 days: the stock does not run out at this pace.
+    round(s.on_hand / (nullif(v.units_sold_30d, 0) / 30.0), 1) AS days_left
+FROM analytics.stock_levels AS s
+LEFT JOIN sold AS v ON s.sku = v.sku;

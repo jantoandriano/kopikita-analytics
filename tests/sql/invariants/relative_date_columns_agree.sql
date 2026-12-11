@@ -11,6 +11,9 @@ WITH day_anchors AS (
     SELECT order_date_wib + days_ago
     FROM analytics.daily_sales
     UNION
+    SELECT order_date_wib + days_ago
+    FROM analytics.daily_revenue_trend
+    UNION
     SELECT first_paid_order_date_wib + days_since_first_order
     FROM analytics.customer_first_order
     WHERE first_paid_order_date_wib IS NOT NULL

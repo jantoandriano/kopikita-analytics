@@ -187,7 +187,27 @@ SELECT
     (
         (extract(YEAR FROM (now() AT TIME ZONE 'Asia/Jakarta')::date) - extract(YEAR FROM month_start)) * 12
         + extract(MONTH FROM (now() AT TIME ZONE 'Asia/Jakarta')::date) - extract(MONTH FROM month_start)
-    )::int AS months_ago
+    )::int AS months_ago,
+    -- Revenue pace, current month only: revenue so far / days so far (today counts) x days in
+    -- the month, and how that compares with the previous month.
+    CASE WHEN NOT is_complete THEN (now() AT TIME ZONE 'Asia/Jakarta')::date - month_start + 1 END AS days_elapsed,
+    CASE
+        WHEN NOT is_complete
+            THEN round(
+                revenue_1 * ((month_start + interval '1 month')::date - month_start)
+                / ((now() AT TIME ZONE 'Asia/Jakarta')::date - month_start + 1), 0
+            )
+    END AS projected_revenue_idr,
+    CASE
+        WHEN NOT is_complete
+            THEN round(
+                100.0 * (
+                    revenue_1 * ((month_start + interval '1 month')::date - month_start)
+                    / ((now() AT TIME ZONE 'Asia/Jakarta')::date - month_start + 1)
+                    / nullif(revenue_0, 0) - 1
+                ), 1
+            )
+    END AS projected_growth_pct
 FROM effects;
 
 COMMENT ON VIEW analytics.revenue_drivers_monthly IS

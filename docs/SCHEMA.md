@@ -270,6 +270,7 @@ Revenue = paying customers × orders per customer × AOV, and how much of the ch
 | `revenue_growth_pct` | numeric | Change versus the previous month, %. Empty for the current month |
 | `is_last_complete_month` | boolean | True for last month |
 | `months_ago` | int | `0` this month, `1` last month. "Last 12 complete months" is `is_complete_month AND months_ago <= 12` |
+| `days_elapsed`, `projected_revenue_idr`, `projected_growth_pct` | | Current month only: days so far (today counts), **Revenue pace** to month end, and its change vs the previous month. Empty for complete months |
 
 Do not add city effects to get the company effects: city *changes* add up to the company change, but each driver's company effect also includes the shift of revenue between cities with different AOVs. Read company effects from the `All cities` row.
 
@@ -292,17 +293,23 @@ A snapshot of today: it cannot say which segment a customer was in last month. S
 
 ### Serving views — the final numbers behind each dashboard
 
-Built on the views above so that any BI tool only selects and filters (see [`docs/bi_tools.md`](bi_tools.md)). Views with a `city` column have one row per city plus an `'All cities'` row where `is_company_total` is true: filter, never add city rows up to get a company ratio. Ratios and shares are final for their row; never average them.
+Built on the views above so that any BI tool, and the monthly PDF, only selects and filters (see [`docs/bi_tools.md`](bi_tools.md)). Views with a `city` column have one row per city plus an `'All cities'` row where `is_company_total` is true: filter, never add city rows up to get a company ratio. Ratios and shares are final for their row; never average them.
 
 | View | Grain | Columns |
 | --- | --- | --- |
-| `analytics.exec_kpis_monthly` | Complete month, company | `month_start`, `revenue_idr`, `paid_orders`, `aov_idr`, `paying_customers`, `new_customers`, `cancellation_rate_pct`; change vs the previous month: `revenue_change_pct`, `paid_orders_change_pct`, `aov_change_pct`, `paying_customers_change_pct`, `new_customers_change_pct`, `cancellation_rate_change_pts` (percentage points); `is_last_complete_month`; `months_ago` |
+| `analytics.exec_kpis_monthly` | Complete month, company | `month_start`, `revenue_idr`, `paid_orders`, `aov_idr`, `paying_customers`, `new_customers`, `cancellation_rate_pct`; change vs the previous month: `revenue_change_pct`, `paid_orders_change_pct`, `aov_change_pct`, `paying_customers_change_pct`, `new_customers_change_pct`, `cancellation_rate_change_pts` (percentage points); `is_last_complete_month`; `months_ago`; `not_paid_pct` and `pending_or_cancelled_pct` (shares of the month's orders) |
 | `analytics.revenue_bridge_monthly` | Complete month × city × step | `month_start`, `city`, `is_company_total`, `step_order` (1-4), `step` (previous revenue, then the three drivers), `amount_idr`, `is_last_complete_month`. Steps add up to the month's revenue |
 | `analytics.city_scorecard_30d` | City + 'All cities', last 30 days incl. today | `revenue_30d_idr`, `revenue_growth_pct` (vs the 31 days before), `revenue_share_pct` (of the company), `paid_orders_30d`, `aov_30d_idr`, `active_customers_30d`, `new_customers_30d`, `repeat_rate_pct` |
 | `analytics.city_order_outcomes_30d` | City + 'All cities', last 30 days | `orders_created`, `paid_pct`, `cancelled_pct`, `pending_pct`, `refunded_pct`, `cancelled_value_idr` |
 | `analytics.customer_segment_summary` | City × segment + 'All cities' | `segment`, `segment_rank`, `segment_group`, `customers`, `customers_share_pct` and `revenue_share_pct` (within the city or company), `lifetime_revenue_idr`, `high_value_customers`, `avg_paid_orders`, `avg_days_since_last_order`, `recommended_action` |
 | `analytics.customer_health` | City + 'All cities', now | `paying_customers`, `active_customers_30d`, `repeat_customers`, `repeat_rate_pct` |
 | `analytics.dim_city` | City + 'All cities' | `city`, `is_company_total`, `sort_order`. The dimension a BI tool relates to each view's `city`, so one city filter drives a whole report |
+| `analytics.customer_health_monthly` | Month, company, as of its last day (current month: today) | `as_of_date`, `paying_customers_to_date`, `repeat_customers_to_date`, `repeat_rate_pct`, `active_customers_30d`, `active_share_pct`, `is_complete_month`, `is_last_complete_month`, `months_ago` |
+| `analytics.order_status_monthly` | Month × status | `orders`, `value_idr`, `share_pct` (of the month's orders), by status today; `is_complete_month`, `months_ago` |
+| `analytics.product_sales_monthly` | Month × SKU (sold that month or the month before) | `units`, `revenue_idr`, `prev_revenue_idr`, `revenue_change_pct` (empty if no sales the month before), `revenue_share_pct` (of the month's item revenue); `is_complete_month`, `months_ago` |
+| `analytics.weekday_sales_monthly` | Month × ISO weekday (1 = Monday) | `calendar_days`, `revenue_idr`, `avg_daily_revenue_idr` (days without sales count as zero), `pct_above_weakest_day`; `is_complete_month`, `months_ago` |
+| `analytics.daily_revenue_trend` | Every calendar day from the first sale to today | `order_date_wib`, `month_start`, `paid_orders`, `revenue_idr` (zero on days without sales), `revenue_7d_avg_idr` (the 7 days ending that day), `days_ago` |
+| `analytics.stock_outlook` | SKU × warehouse, now | `on_hand`, `is_low_stock`, `units_sold_30d` (paid, today and the 29 days before, all warehouses), `units_per_day`, `days_left` (empty without sales) |
 
 ### `analytics.stock_levels` — one row per SKU per warehouse, now
 

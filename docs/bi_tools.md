@@ -64,6 +64,9 @@ as code) and `make demo`.
 | Customer list (win-back) | `analytics.customer_segments` | Customer (ids only, no contact details) |
 | Daily trend | `analytics.daily_sales` | WIB day |
 | Products, stock | `analytics.order_items`, `analytics.stock_levels` | Order line; SKU × warehouse |
+| Monthly review (what the PDF shows) | `analytics.customer_health_monthly`, `order_status_monthly`, `product_sales_monthly`, `weekday_sales_monthly` | Month (× status, SKU or weekday) |
+| Daily trend with a 7-day average, no gaps | `analytics.daily_revenue_trend` | Calendar day |
+| Stock to reorder | `analytics.stock_outlook` (`units_per_day`, `days_left`) | SKU × warehouse |
 
 Column meanings are in [`docs/SCHEMA.md`](SCHEMA.md).
 

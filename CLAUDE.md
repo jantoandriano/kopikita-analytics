@@ -59,7 +59,7 @@ public.* (app tables, PII, owned by app team)
 
 ## Rules when writing SQL here
 
-- Questions in `queries/` stay thin: select, filter, sort, plain sums/counts. Ratios, shares, growth and period comparisons go into a serving view in `db/views/03_serving.sql` (`tests/test_sync_questions.py` fails on `/`, `nullif(`, `lag(` and similar in a question). This keeps the numbers identical in any BI tool ([docs/bi_tools.md](docs/bi_tools.md)).
+- Questions in `queries/` stay thin: select, filter, sort, plain sums/counts. Ratios, shares, growth and period comparisons go into a serving view in `db/views/03_serving.sql` (`tests/test_sync_questions.py` fails on `/`, `nullif(`, `lag(` and similar in a question). This keeps the numbers identical in any BI tool ([docs/bi_tools.md](docs/bi_tools.md)). The PDF report follows the same rule: every number comes from a serving view, and `tests/test_report.py` checks its SQL.
 
 - Read `analytics.*` only; revenue = paid orders only; group by `order_date_wib`, never `ordered_at::date`.
 - A number no view provides goes into a view in `db/views/` (and `METRICS.md` first), not into a question's SQL.

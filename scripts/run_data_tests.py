@@ -96,9 +96,10 @@ def run_golden(admin_dsn: str, ro_dsn: str) -> int:
     role = sql.Identifier(conninfo_to_dict(ro_dsn)["user"])
     failures = 0
 
+    scratch_admin = make_conninfo(admin_dsn, dbname=scratch)
     recreate_database(admin_dsn, scratch, create=True)
     try:
-        with psycopg.connect(make_conninfo(admin_dsn, dbname=scratch), autocommit=True) as db:
+        with psycopg.connect(scratch_admin, autocommit=True) as db:
             # The app schema comes from the CI seed, so fixtures follow the same contract.
             db.execute((ROOT / "db/dev_seed.sql").read_text())
             for views in sorted((ROOT / "db" / "views").glob("*.sql")):
@@ -111,11 +112,14 @@ def run_golden(admin_dsn: str, ro_dsn: str) -> int:
             for grant in grants:
                 db.execute(sql.SQL(grant).format(db=sql.Identifier(scratch), role=role))
 
-            for scenario in sorted(p for p in (TESTS / "golden").iterdir() if p.is_dir()):
+        for scenario in sorted(p for p in (TESTS / "golden").iterdir() if p.is_dir()):
+            # A fresh session per fixture, so its temporary helpers (pg_temp) cannot clash with
+            # another scenario's.
+            with psycopg.connect(scratch_admin, autocommit=True) as db:
                 db.execute(f"TRUNCATE {', '.join(APP_TABLES)} RESTART IDENTITY CASCADE")
                 db.execute((scenario / "fixture.sql").read_text())
-                with psycopg.connect(make_conninfo(ro_dsn, dbname=scratch)) as ro:
-                    failures += run_tests(ro, data_test_files(scenario), f"golden/{scenario.name}")
+            with psycopg.connect(make_conninfo(ro_dsn, dbname=scratch)) as ro:
+                failures += run_tests(ro, data_test_files(scenario), f"golden/{scenario.name}")
     finally:
         recreate_database(admin_dsn, scratch, create=False)
     return failures

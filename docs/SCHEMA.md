@@ -82,6 +82,10 @@ flowchart LR
     MS --> RD
     CF --> CS[customer_segments]
     AO --> CS
+    RD --> SV[serving views]
+    OD --> SV
+    CS --> SV
+    CF --> SV
     O --> AO
     I --> AI
     AO --> AI
@@ -262,6 +266,21 @@ Do not add city effects to get the company effects: city *changes* add up to the
 | `segment_group` | text | Engaged, New, Slipping or Lost: the eight segments rolled up for charts |
 
 A snapshot of today: it cannot say which segment a customer was in last month. Segment movement over time needs monthly snapshots (Stage 2).
+
+### Serving views — the final numbers behind each dashboard
+
+Built on the views above so that any BI tool only selects and filters (see [`docs/bi_tools.md`](bi_tools.md)). Views with a `city` column have one row per city plus an `'All cities'` row where `is_company_total` is true: filter, never add city rows up to get a company ratio. Ratios and shares are final for their row; never average them.
+
+| View | Grain | Columns |
+| --- | --- | --- |
+| `analytics.exec_kpis_monthly` | Complete month, company | `month_start`, `revenue_idr`, `paid_orders`, `aov_idr`, `paying_customers`, `new_customers`, `cancellation_rate_pct` |
+| `analytics.revenue_bridge_monthly` | Complete month × city × step | `month_start`, `city`, `is_company_total`, `step_order` (1-4), `step` (previous revenue, then the three drivers), `amount_idr`. Steps add up to the month's revenue |
+| `analytics.city_scorecard_30d` | City + 'All cities', last 30 days incl. today | `revenue_30d_idr`, `revenue_growth_pct` (vs the 31 days before), `revenue_share_pct` (of the company), `paid_orders_30d`, `aov_30d_idr`, `active_customers_30d`, `new_customers_30d`, `repeat_rate_pct` |
+| `analytics.city_order_outcomes_30d` | City + 'All cities', last 30 days | `orders_created`, `paid_pct`, `cancelled_pct`, `pending_pct`, `refunded_pct`, `cancelled_value_idr` |
+| `analytics.customer_segment_summary` | City × segment + 'All cities' | `segment`, `segment_rank`, `segment_group`, `customers`, `customers_share_pct` and `revenue_share_pct` (within the city or company), `lifetime_revenue_idr`, `high_value_customers`, `avg_paid_orders`, `avg_days_since_last_order`, `recommended_action` |
+| `analytics.customer_health` | City + 'All cities', now | `paying_customers`, `active_customers_30d`, `repeat_customers`, `repeat_rate_pct` |
+
+`analytics.revenue_drivers_monthly` also has `revenue_growth_pct` (change versus the previous month, empty for the current month).
 
 ### `analytics.stock_levels` — one row per SKU per warehouse, now
 

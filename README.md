@@ -20,6 +20,7 @@ New here? [`HOW_IT_WORKS.md`](HOW_IT_WORKS.md) explains the moving parts, and [`
 3. **Queries live in Git.** Every Metabase question comes from a `.sql` file in `queries/`. `make sync` pushes them to Metabase, so a change is reviewed in a pull request and can be rolled back.
 4. **CI runs every query.** Each pull request starts a Postgres with the app schema, creates the views and runs every query. A typo or a renamed column fails in CI, not on the CEO's dashboard.
 5. **CI checks the numbers, not just the SQL.** Data tests in `tests/sql/` assert invariants (driver effects add up to the change, cities add up to the company) and compare the views with hand-computed answers on tiny fixtures. A wrong formula fails in CI even when every query still runs.
+6. **BI-agnostic.** Every ratio, share and growth rate is computed in the views; questions only select and filter (a test enforces it). Tableau, Power BI or Superset reading the same views, each with its own read-only role, show the same numbers as Metabase. See [`docs/bi_tools.md`](docs/bi_tools.md).
 
 ## Where this fits in the data engineering lifecycle
 
@@ -72,6 +73,7 @@ Some concerns span every stage. The book calls them "undercurrents":
 | `scripts/check_queries.py` | Runs every query against a database; used by CI |
 | `scripts/load_olist.py` | Loads the public Olist dataset (~98k real orders) into the local database for realistic testing |
 | `docs/SCHEMA.md` | Tables, views, joins, column meanings and what the data cannot answer |
+| `docs/bi_tools.md` | Connecting Tableau, Power BI or another BI tool to the same views, with its own role |
 | `docs/runbook.md` | What to do when something goes wrong, and the signals that mean it is time for Stage 2 |
 | `HOW_IT_WORKS.md` | How the pieces fit: data flow, guardrails, sync, CI, report |
 | `CLAUDE.md` | Commands and rules for AI coding assistants working in this repo |

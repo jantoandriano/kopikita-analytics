@@ -42,7 +42,7 @@ public.* (app tables, PII, owned by app team)
 ```
 
 - **`analytics.orders` is the root view.** It defines `is_paid` (`status = 'paid'`) and `order_date_wib` (UTC → Asia/Jakarta). Every other order-based view builds on it, so changing those two rules changes every number.
-- **Views run with their owner's privileges**, which is how `metabase_ro` reads views without any grant on `public` tables. `db/02_readonly_role.sql` sets the guardrails (read-only transactions, 60 s timeout, 10 connections) and is idempotent; it is applied on the primary and replicates.
+- **Views run with their owner's privileges**, which is how `metabase_ro` reads views without any grant on `public` tables. `db/02_readonly_role.sql` sets the guardrails (read-only transactions, 60 s timeout, 10 connections) and is idempotent; it is applied on the primary and replicates. It creates one role per BI tool: `-v role_name=<tool>_ro -v role_password=...` (default `metabase_ro`; `-v metabase_password=` still works).
 - **Views and the role are applied on the primary** by the app team's migrations, never on the replica. All views are `CREATE OR REPLACE`.
 - **`db/dev_seed.sql` is the CI contract with the app schema.** It must mirror the app's real table definitions; CI builds seed → views → role, then runs every query as `metabase_ro` and asserts it cannot read `public.customers`.
 
@@ -57,6 +57,8 @@ public.* (app tables, PII, owned by app team)
 - `.github/workflows/sync.yml` is manual-only (`workflow_dispatch`) until a hosted Metabase exists; its commented `push` trigger runs the sync on merge to `main` when `queries/**` or `metabase/questions.yml` change.
 
 ## Rules when writing SQL here
+
+- Questions in `queries/` stay thin: select, filter, sort, plain sums/counts. Ratios, shares, growth and period comparisons go into a serving view in `db/01_analytics_views.sql` (`tests/test_sync_questions.py` fails on `/`, `nullif(`, `lag(` and similar in a question). This keeps the numbers identical in any BI tool ([docs/bi_tools.md](docs/bi_tools.md)).
 
 - Read `analytics.*` only; revenue = paid orders only; group by `order_date_wib`, never `ordered_at::date`.
 - A number no view provides goes into a view in `db/01_analytics_views.sql` (and `METRICS.md` first), not into a question's SQL.

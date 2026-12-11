@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -80,3 +81,35 @@ def test_missing_header_is_rejected(tmp_path):
     bad.write_text("-- name: Only a name\nSELECT 1;\n")
     with pytest.raises(ValueError, match="owner"):
         parse_query_file(bad)
+
+
+# Metric maths that belongs in a view, not in a question (see "Serving views" in the views file).
+METRIC_MATHS = re.compile(
+    r"/|\bnullif\s*\(|\blag\s*\(|\blead\s*\(|\bln\s*\(|percent_rank|\bntile\s*\(", re.I
+)
+
+
+def strip_comments_and_strings(sql: str) -> str:
+    sql = re.sub(r"--[^\n]*", "", sql)
+    sql = re.sub(r'"(?:[^"]|"")*"', '""', sql)  # column labels like "Replica lag (seconds)"
+    return re.sub(r"'(?:[^']|'')*'", "''", sql)
+
+
+def test_questions_are_thin_so_any_bi_tool_gets_the_same_numbers():
+    """Ratios, shares, growth and period comparisons live in analytics views. A question only
+    selects, filters, sorts and adds up, so Tableau or Power BI reading the same views shows
+    the same numbers as Metabase."""
+    for path in sorted((ROOT / "queries").glob("*.sql")):
+        body = strip_comments_and_strings(path.read_text())
+        found = METRIC_MATHS.findall(body)
+        assert not found, (
+            f"{path.name} computes {found}: move it into a view in db/01_analytics_views.sql"
+        )
+
+
+def test_thin_check_catches_a_ratio():
+    sql = (
+        "-- a / b in a comment is fine\n"
+        "SELECT '1/2' AS label, revenue / nullif(orders, 0) AS \"Lag (days)\" FROM t"
+    )
+    assert METRIC_MATHS.findall(strip_comments_and_strings(sql)) == ["/", "nullif("]

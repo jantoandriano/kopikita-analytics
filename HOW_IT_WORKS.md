@@ -63,6 +63,8 @@ Two rules are decided in `analytics.orders` and nowhere else:
 
 All views use `CREATE OR REPLACE`, so the file can be re-run as a migration without failing.
 
+**Serving views.** On top of the metric views sit the serving views (`exec_kpis_monthly`, `revenue_bridge_monthly`, `city_scorecard_30d`, `city_order_outcomes_30d`, `customer_segment_summary`, `customer_health`): the final numbers behind each dashboard, with an `'All cities'` row where a city split exists. Every ratio, share, growth rate and period comparison is computed there, so the questions in `queries/` only select and filter, and any BI tool reading the same views gets the same numbers. A unit test fails if a question computes a ratio itself. See [`docs/bi_tools.md`](docs/bi_tools.md).
+
 ## 2. The read-only role: the safety net
 
 [`db/02_readonly_role.sql`](db/02_readonly_role.sql) creates `metabase_ro`, the only user Metabase uses. Several independent guardrails stack up, so one mistake is not enough to cause harm:
@@ -77,6 +79,8 @@ All views use `CREATE OR REPLACE`, so the file can be re-run as a migration with
 | Views only | `GRANT SELECT` on `analytics`, nothing on `public` tables | Reading raw tables and personal data |
 
 **Why can the role read views but not the tables behind them?** A Postgres view runs with the privileges of its *owner* (the app's migration user), not of the person querying it. So `metabase_ro` can `SELECT` from `analytics.orders`, which reads `public.orders` on its behalf, but `SELECT email FROM public.customers` fails with "permission denied". Personal data stays out because the views simply do not select those columns.
+
+**One role per BI tool.** The script takes the role name: `-v role_name=tableau_ro -v role_password=...` creates a second role with exactly the same guardrails (the default is `metabase_ro`, and the old `-v metabase_password=...` still works). CI creates `metabase_ro` and `tableau_ro` and checks that each reads the views, cannot read `public.customers` and cannot write.
 
 `ALTER DEFAULT PRIVILEGES` makes new views in `analytics` readable by `metabase_ro` without re-running the grant. Note that it only covers views created by the same database user that ran the role script. If the app's migration tool connects as a different user, re-run [`db/02_readonly_role.sql`](db/02_readonly_role.sql) after adding a new view (it is safe to re-run).
 

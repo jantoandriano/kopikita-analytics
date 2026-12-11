@@ -405,8 +405,8 @@ The local database (`docker compose`) holds one of two datasets in the same tabl
 | --- | --- | --- |
 | Load | `make up` on an empty volume, or `python scripts/load_olist.py --restore-dummy` | `python scripts/load_olist.py <folder with the Olist CSVs>` |
 | Source | Generated, deterministic | Real Brazilian marketplace orders 2017-01 to 2018-08-21 ([Kaggle](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce), CC BY-NC-SA 4.0), shifted by whole weeks to end this week |
-| Customers / orders / order lines | 200 / 1,500 / 3,500 | ~95k / ~98k / ~101k |
-| History | Last 90 days | About 20 months |
+| Customers / orders / order lines | 400 / 6,000 / 14,000 | ~95k / ~98k / ~101k |
+| History | Last 400 days (13 complete months, always across a year end) | About 20 months |
 | `customers.city` | Jakarta, Bandung, Surabaya, Yogyakarta | Brazilian state mapped to an Indonesian city (12 cities + `Other cities`) |
 | `customers` personal data | Fake email; phone and address empty | Same |
 | `orders.status` | All four values | `paid`, `cancelled`, `pending`; **no `refunded`** (Olist has none) |

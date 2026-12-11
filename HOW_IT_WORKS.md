@@ -164,6 +164,8 @@ Things to know about the sync:
 7. **Build the monthly PDF** from the seed data as `metabase_ro`, so a view change that breaks the report fails the pull request.
 8. **Prove the guardrails:** for each BI role, CI reads a view, then tries `SELECT email FROM public.customers` and `CREATE TABLE` in `analytics`; the build fails if either works.
 
+**Tool versions are pinned** in `requirements.txt` and `reports/requirements.txt`, and the GitHub Actions by commit SHA, so a new release of ruff or sqlfluff cannot break CI unannounced. Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml)) opens one grouped pull request a month per ecosystem, and CI checks it like any other change.
+
 CI is only as good as [`db/dev_seed.sql`](db/dev_seed.sql). It must follow the app's real table definitions; when the app team renames or drops a column, update the seed and the views in the same release.
 
 ## 6. Local development
@@ -202,7 +204,7 @@ Set `METABASE_PORT` in `.env` if port 3000 is taken (and match `METABASE_URL`).
 
 ### Realistic test data (optional)
 
-The dummy seed is tiny (200 customers, 90 days), which hides problems that only show at scale: slow queries, crowded charts, a report that lists 50 items. [`scripts/load_olist.py`](scripts/load_olist.py) replaces the rows in the four app tables with the public Olist e-commerce dataset, about 98k real orders:
+The dummy seed is small (400 customers, 6,000 orders over 400 days), which hides problems that only show at scale: slow queries, crowded charts, a report that lists 50 items. [`scripts/load_olist.py`](scripts/load_olist.py) replaces the rows in the four app tables with the public Olist e-commerce dataset, about 98k real orders:
 
 ```
 Olist CSVs (downloaded from Kaggle, kept outside the repo)

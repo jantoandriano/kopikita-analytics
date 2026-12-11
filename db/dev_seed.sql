@@ -37,25 +37,26 @@ CREATE TABLE IF NOT EXISTS stock_levels (
     PRIMARY KEY (warehouse_id, sku)
 );
 
--- 200 customers across 4 cities, signed up over the last 120 days.
+-- 400 customers across 4 cities, signed up over the last 420 days.
 INSERT INTO customers (email, city, created_at)
 SELECT
     'customer' || g || '@example.com',
     (ARRAY['Jakarta', 'Bandung', 'Surabaya', 'Yogyakarta'])[1 + g % 4],
-    now() - make_interval(days => 120 - (g % 120))
-FROM generate_series(1, 200) AS g;
+    now() - make_interval(days => 420 - (g % 420))
+FROM generate_series(1, 400) AS g;
 
--- 1,500 orders over the last 90 days, mostly paid.
+-- 6,000 orders over the last 400 days, mostly paid. Over a year, so CI always crosses a year
+-- end (months_ago, year-over-year) and the 12- and 13-month questions get full data.
 INSERT INTO orders (customer_id, status, total_idr, created_at)
 SELECT
-    1 + (g * 7) % 200,
+    1 + (g * 7) % 400,
     CASE WHEN g % 20 = 0 THEN 'refunded'
          WHEN g % 13 = 0 THEN 'cancelled'
          WHEN g % 11 = 0 THEN 'pending'
          ELSE 'paid' END,
     0,
-    now() - make_interval(days => g % 90, hours => g % 24)
-FROM generate_series(1, 1500) AS g;
+    now() - make_interval(days => g % 400, hours => g % 24)
+FROM generate_series(1, 6000) AS g;
 
 -- 2-3 items per order from 6 SKUs, then set each order's total from its items.
 INSERT INTO order_items (order_id, sku, quantity, price_idr)

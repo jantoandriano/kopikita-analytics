@@ -71,6 +71,7 @@ public.* (app tables, PII, owned by app team)
 
 ## Tooling notes
 
+- Dependencies are pinned exactly (`requirements.txt`, `reports/requirements.txt`) and GitHub Actions by commit SHA; Dependabot proposes monthly grouped upgrades. Upgrade a tool by changing its pin, not by loosening it.
 - Ruff: line length 100, rules `E,F,I,B,UP`, target py311; CI runs `ruff check .` and `ruff format --check .` over the whole repo, including `reports/`.
 - pytest config sets `pythonpath = ["metabase", "scripts"]`, so tests import `sync_questions` directly.
 - Generated PDFs in `reports/out/` and `.env` are git-ignored; manual export CSVs in `manual_exports/` are ignored except the `*_template.csv` files.

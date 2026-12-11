@@ -1,0 +1,26 @@
+# Upgrade proposals as pull requests, so CI (lint, every query, data tests, the PDF) checks
+# each one before it is merged. Grouped and monthly to keep the noise down for a small team.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directories: ["/", "/reports"]
+    schedule:
+      interval: monthly
+      timezone: Asia/Jakarta
+    groups:
+      python-packages:
+        patterns: ["*"]
+    commit-message:
+      prefix: "deps"
+
+  # Actions are pinned by commit SHA (a tag can be moved); Dependabot updates SHA and comment.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+      timezone: Asia/Jakarta
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"

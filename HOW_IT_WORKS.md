@@ -6,24 +6,24 @@ Related: [`docs/SCHEMA.md`](docs/SCHEMA.md) describes every table, view and join
 
 ## The big picture
 
-There are four layers. Each one only talks to the layer next to it.
+Data flows one way, from the app's tables to what people read. Each part only talks to its neighbours.
 
 ```
 ┌─────────────────────────────── App Postgres (primary) ───────────────────────────────┐
 │  public.*      raw app tables (customers, orders, order_items, stock_levels)         │
-│  analytics.*   views on top of public.*  ← db/views/ (staging, metrics, serving)        │
-│  metabase_ro   read-only role            ← db/02_readonly_role.sql                     │
+│  analytics.*   views on top of public.*   ← db/views/ (staging, metrics, serving)    │
+│  *_ro roles    one read-only role per BI tool  ← db/02_readonly_role.sql             │
 └──────────────────────────────────────────┬───────────────────────────────────────────┘
                                            │ streaming replication (schema, views, roles, data)
                                            ▼
                               Read replica (read-only by nature)
-                                           │ connects as metabase_ro
-                       ┌───────────────────┴───────────────────┐
-                       ▼                                       ▼
-   Metabase  ← questions from metabase/sync_questions.py    reports/build_exec_report.py
-                       │                                       │
-                       ▼                                       ▼
-   dashboards, daily email, ad-hoc questions          monthly executive PDF
+                                           │
+           ┌───────────────────────────────┼───────────────────────────────┐
+           ▼ metabase_ro                   ▼ powerbi_ro, tableau_ro…       ▼ metabase_ro
+  Metabase ← queries/ via sync      Other BI tools               reports/build_exec_report.py
+           │                               │                               │
+           ▼                               ▼                               ▼
+  dashboards, ad-hoc questions      same numbers, own role       monthly executive PDF
 ```
 
 | Layer | Lives in | Owned by | Purpose |
@@ -33,6 +33,7 @@ There are four layers. Each one only talks to the layer next to it.
 | Saved questions | `queries/*.sql` → Metabase | Analyst (this repo) | What people see. Only read `analytics.*`. |
 | Dashboards | Metabase | Whoever builds them | Arrange saved questions. Designed in the Metabase UI, stored in Git as `metabase/dashboards/*.json`. |
 | Executive report | `reports/` → PDF | Analyst (this repo) | Monthly summary for the founders, from the same views. |
+| Other BI tools | Power BI ([`powerbi/`](powerbi/README.md)), Tableau… | Analyst (this repo) | Read the same views with their own read-only role, so they show the same numbers. See [`docs/bi_tools.md`](docs/bi_tools.md). |
 
 Everything is created on the **primary** and copied to the replica by Postgres replication. Nothing in this repo is ever run against the replica directly, because a replica cannot be written to.
 
@@ -51,8 +52,8 @@ The views stack on top of each other, so a rule is written once and inherited:
 ```
 public.orders ──▶ analytics.orders ──┬──▶ analytics.daily_sales          (revenue, paid orders, AOV)
                   (is_paid,          ├──▶ analytics.order_items          (units sold, paid orders only)
-                   order_date_wib)   ├──▶ analytics.customer_first_order (new / active / repeat customers)
-                                     │      └──▶ analytics.customer_segments (RFM segment per customer, today)
+                   order_date_wib,   ├──▶ analytics.customer_first_order (new / active / repeat customers)
+                   days_ago)         │      └──▶ analytics.customer_segments (RFM segment per customer, today)
                                      ├──▶ analytics.order_outcomes_daily (paid / pending / cancelled per city)
                                      └──▶ analytics.monthly_sales_by_city ──▶ analytics.revenue_drivers_monthly
                                           (paying customers per month)        (customers × frequency × AOV, LMDI)
@@ -72,7 +73,7 @@ Three rules are decided in `analytics.orders` and nowhere else:
 
 All views use `CREATE OR REPLACE`, so the files can be re-run as a migration without failing. That is also why a new column goes at the end of a view: Postgres cannot reorder or rename view columns in place.
 
-**Serving views.** On top of the metric views sit the serving views (`exec_kpis_monthly`, `revenue_bridge_monthly`, `city_scorecard_30d`, `city_order_outcomes_30d`, `customer_segment_summary`, `customer_health`): the final numbers behind each dashboard, with an `'All cities'` row where a city split exists. Every ratio, share, growth rate and period comparison is computed there, so the questions in `queries/` only select and filter, and any BI tool reading the same views gets the same numbers. A unit test fails if a question computes a ratio itself. See [`docs/bi_tools.md`](docs/bi_tools.md).
+**Serving views.** On top of the metric views sit the serving views (`exec_kpis_monthly`, `revenue_bridge_monthly`, `city_scorecard_30d`, `city_order_outcomes_30d`, `customer_segment_summary`, `customer_health`, plus the `dim_city` dimension): the final numbers behind each dashboard, with an `'All cities'` row where a city split exists. Every ratio, share, growth rate and period comparison is computed in the views, mostly there, so the questions in `queries/` only select and filter, and any BI tool reading the same views gets the same numbers. A unit test fails if a question computes a ratio itself. See [`docs/bi_tools.md`](docs/bi_tools.md).
 
 ## 2. The read-only role: the safety net
 
@@ -109,16 +110,16 @@ SELECT ... FROM analytics.daily_sales ...
 **Dashboard filters.** A query can take a filter in Metabase's syntax, always inside an optional clause so the question still runs when nothing is picked:
 
 ```sql
-WHERE order_date_wib >= ... [[AND coalesce(city, 'Unknown') = {{city}}]]
+WHERE NOT is_company_total [[AND city = {{city}}]]
 ```
 
 Each `{{name}}` becomes a text filter on the card. Wire it to a dashboard filter in the UI (the City performance dashboard maps one `City` filter to every city card). Put the filter where it does not change what the other rows mean: the city scorecard filters *after* computing each city's share of revenue, so the share stays a share of the company total.
 
-[`metabase/questions.yml`](metabase/questions.yml) adds the chart type for each file (`line`, `bar`, `table`, `scalar`), plus the name of the Metabase collection and of the database connection to use. Every `.sql` file must be listed there, or the sync refuses to run.
+[`metabase/questions.yml`](metabase/questions.yml) adds the chart type for each file (`table`, `bar`, `line`, `scalar`, `smartscalar`, `waterfall`), plus the name of the Metabase collection and of the database connection to use. Every `.sql` file must be listed there, or the sync refuses to run.
 
 ## 4. Sync: how a file becomes a Metabase question
 
-[`metabase/sync_questions.py`](metabase/sync_questions.py) runs on `make sync`, or by [`.github/workflows/sync.yml`](.github/workflows/sync.yml). That workflow is manual-only for now (Actions → sync-metabase → Run workflow); once a hosted Metabase exists, set `vars.METABASE_URL` and `secrets.METABASE_API_KEY` and uncomment its `push` trigger so it runs whenever a change to `queries/` or `questions.yml` is merged to `main`.
+[`metabase/sync_questions.py`](metabase/sync_questions.py) runs on `make sync`, or by [`.github/workflows/sync.yml`](.github/workflows/sync.yml). That workflow is manual-only for now (Actions → sync-metabase → Run workflow); once a hosted Metabase exists, set `vars.METABASE_URL` and `secrets.METABASE_API_KEY` and uncomment its `push` trigger so it runs whenever a change to `queries/`, `questions.yml` or `metabase/dashboards/` is merged to `main`. Until then, run `make sync` after merging.
 
 ```
 load questions.yml ─▶ for each queries/*.sql: parse header ─▶ fail if header or yml entry missing
@@ -153,14 +154,14 @@ Things to know about the sync:
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request. It rebuilds a miniature production in a throwaway Postgres:
 
 1. **Lint:** `sqlfluff` on the queries, views and data tests (each view file must stay under sqlfluff's 20 KB limit, or it is skipped without a warning in CI), `ruff` on the Python. `.sqlfluff` uses the placeholder templater so Metabase's `[[ ]]` and `{{filter}}` syntax lints as plain SQL.
-2. **Unit tests** ([`tests/test_sync_questions.py`](tests/test_sync_questions.py), [`tests/test_check_queries.py`](tests/test_check_queries.py)): every query has a header and a chart type, no query mentions `public.`, no query computes a ratio or uses Postgres-specific date maths, only `01_staging.sql` reads `public.*`, the Metabase payload has the right shape, cards are matched by marker, and every `{{filter}}` sits inside an optional `[[ ]]` clause.
-3. **Dry-run sync:** every `.sql` file is listed in `questions.yml`.
-4. **Build the database** in production order: [`db/dev_seed.sql`](db/dev_seed.sql) (app schema + fake data), then the views, then the role.
+2. **Unit tests** ([`tests/`](tests/)): every query has a header and a chart type, no query mentions `public.`, no query computes a ratio or uses Postgres-specific date maths, only `01_staging.sql` reads `public.*`, the Metabase payload has the right shape, cards are matched by marker, every `{{filter}}` sits inside an optional `[[ ]]` clause, committed dashboards are id-free and use only known questions, and every data test says what it checks and reads only `analytics.*`.
+3. **Dry-run sync:** every `.sql` file is listed in `questions.yml`, and every dashboard uses only questions from `queries/` and links only to known dashboards.
+4. **Build the database** in production order: [`db/dev_seed.sql`](db/dev_seed.sql) (app schema + fake data), then the three files in [`db/views/`](db/views/) in name order, then one read-only role per BI tool (`metabase_ro`, `tableau_ro`, `powerbi_ro`).
 5. **Run every query as `metabase_ro`** with [`scripts/check_queries.py`](scripts/check_queries.py): each runs in a read-only transaction with the 60 s timeout and is rolled back. A typo, a renamed column or a missing grant fails here. A query with a `{{filter}}` runs twice: with its `[[ ]]` clauses removed (no filter picked) and with them kept and each filter set to `'check'`. Queries over 5 s are flagged `SLOW` (with the small seed data this mostly catches very bad plans, not real production timings).
 6. **Data tests** with [`scripts/run_data_tests.py`](scripts/run_data_tests.py): step 5 proves every query *runs*; these prove the numbers are *right*. Each test in [`tests/sql/`](tests/sql/) is a query that returns no rows when the data is right, run as `metabase_ro` in a read-only transaction:
-   - **Invariants** (`tests/sql/invariants/`) hold on any data: revenue-driver effects add up exactly to the change, cities add up to the company, monthly revenue matches `daily_sales`, `daily_sales` matches the paid orders, every paying customer has exactly one segment, no view exposes email, phone or address.
-   - **Golden tests** (`tests/sql/golden/<scenario>/`) load a tiny `fixture.sql` with hand-computed answers into a scratch database (`<db>_golden`, created and dropped by the script) and compare the views with them: LMDI effects per driver, the WIB date of an order at 00:30, no fan-out from item lines, every segment boundary (30 vs 31 days, 180 vs 181). Fixture dates are relative to today, so the expected numbers never go stale. Invariants cannot catch a wrong formula whose parts still add up (dropping the frequency effect, for example, moves it into the AOV effect); golden tests can.
-7. **Prove the guardrail:** CI tries `SELECT email FROM public.customers` as `metabase_ro` and fails the build if it works.
+   - **Invariants** (`tests/sql/invariants/`) hold on any data: revenue-driver effects add up exactly to the change, cities add up to the company, monthly revenue matches `daily_sales`, `daily_sales` matches the paid orders, every paying customer has exactly one segment, `days_ago` / `months_ago` / week starts agree with their dates, no view exposes email, phone or address.
+   - **Golden tests** (`tests/sql/golden/<scenario>/`) load a tiny `fixture.sql` with hand-computed answers into a scratch database (`<db>_golden`, created and dropped by the script) and compare the views with them: LMDI effects per driver, the WIB date of an order at 00:30, no fan-out from item lines, every segment boundary (30 vs 31 days, 180 vs 181), `days_ago` and `months_ago` against the fixture's known offsets. Fixture dates are relative to today, so the expected numbers never go stale. Invariants cannot catch a wrong formula whose parts still add up (dropping the frequency effect, for example, moves it into the AOV effect); golden tests can.
+7. **Prove the guardrails:** for each BI role, CI reads a view, then tries `SELECT email FROM public.customers` and `CREATE TABLE` in `analytics`; the build fails if either works.
 
 CI is only as good as [`db/dev_seed.sql`](db/dev_seed.sql). It must follow the app's real table definitions; when the app team renames or drops a column, update the seed and the views in the same release.
 
@@ -170,22 +171,33 @@ CI is only as good as [`db/dev_seed.sql`](db/dev_seed.sql). It must follow the a
 
 ```
 postgres:16 container (app-db) on first start runs, in order:
-  01_seed.sql   ← db/dev_seed.sql             fake app schema and data
+  01_seed.sql             ← db/dev_seed.sql           fake app schema and data
   02_views_1_staging.sql  ← db/views/01_staging.sql   analytics views, layer by layer
   02_views_2_metrics.sql  ← db/views/02_metrics.sql
   02_views_3_serving.sql  ← db/views/03_serving.sql
-  03_role.sh    ← db/local_role.sh            runs 02_readonly_role.sql with password "localdev"
+  03_role.sh              ← db/local_role.sh          metabase_ro and powerbi_ro, password "localdev"
 
 metabase container on http://localhost:${METABASE_PORT:-3000} (stores its settings in an H2 file inside the container)
 ```
 
-These scripts only run when the database volume is empty. After changing a view or the seed, run `make down` (which deletes the volume) and `make up` again.
+These scripts only run when the database volume is empty, so later changes need a nudge:
+
+- **A view changed:** re-apply the views; data and Metabase stay as they are:
+
+  ```bash
+  for f in db/views/*.sql; do docker compose exec -T app-db psql -U app -d kopikita -v ON_ERROR_STOP=1 < "$f"; done
+  ```
+
+- **Seed rows changed:** `python scripts/load_olist.py --restore-dummy` reloads `db/dev_seed.sql` into the existing tables.
+- **A table definition in the seed changed:** `make down && make up`, the only case that needs a fresh volume. Read the warning below first.
 
 **`make down` also deletes your local Metabase setup.** The local Metabase keeps its admin account, database connection, API key and dashboards inside its container, and `docker compose down` removes containers. To pause without losing anything, use `docker compose stop` and `docker compose start`. To reload data without touching Metabase, use the loader below.
 
 Set `METABASE_PORT` in `.env` if port 3000 is taken (and match `METABASE_URL`).
 
-`make check` connects as `metabase_ro:localdev`, so local runs hit the same permission errors and timeout as CI and production. For `make sync` locally, first set up Metabase in the browser, add the `app-db` database under the name **App replica** (host `app-db`, user `metabase_ro`, password `localdev`), create an API key, and put it in `.env`.
+`make check` connects as `metabase_ro:localdev`, so local runs hit the same permission errors and timeout as CI and production.
+
+`make demo` sets up a fresh local Metabase in one command ([`scripts/demo.py`](scripts/demo.py)): it creates the admin account, connects `app-db` as `metabase_ro` under the name **App replica**, creates an API key, and syncs every question and dashboard. Set `OLIST_DIR=<folder>` to load the Olist data first. To do it by hand instead: set up Metabase in the browser, add the `app-db` database as **App replica** (host `app-db`, user `metabase_ro`, password `localdev`), create an API key, put it in `.env`, and run `make sync`.
 
 ### Realistic test data (optional)
 
@@ -230,11 +242,11 @@ analytics.* views (as metabase_ro, same numbers as Metabase)
 
 ## 9. Data outside the database
 
-Midtrans settlements and Google Ads spend are not in the app database. The analyst exports them every Monday and pastes them into a Google Sheet, following [`manual_exports/README.md`](manual_exports/README.md). Weekly ROAS and the monthly revenue reconciliation (partial refunds, fees) happen in that Sheet, not in Metabase.
+Midtrans settlements and Google Ads spend are not in the app database. The analyst exports them every Monday and pastes them into a Google Sheet, following [`manual_exports/README.md`](manual_exports/README.md). Weekly ROAS and the monthly revenue reconciliation (partial refunds, fees) happen in that Sheet, not in Metabase. Loading them automatically is part of Stage 2 ([`docs/stage2_gcp.md`](docs/stage2_gcp.md)).
 
 ## Where things go wrong
 
-[`docs/runbook.md`](docs/runbook.md) covers symptoms and fixes (timeouts, replica lag, Metabase down, permission errors) and the signals that it is time to move to Stage 2.
+[`docs/runbook.md`](docs/runbook.md) covers the routine jobs, how to make the common changes, symptoms and fixes (timeouts, replica lag, numbers that move, lost UI edits, permission and migration errors, failing data tests), and the signals that it is time to move to Stage 2. The Stage 2 design is [`docs/stage2_gcp.md`](docs/stage2_gcp.md).
 
 ## Cheat sheet: which file do I change?
 
@@ -242,7 +254,7 @@ Midtrans settlements and Google Ads spend are not in the app database. The analy
 | --- | --- | --- |
 | Add a dashboard question | New `queries/<name>.sql` + entry in `metabase/questions.yml` | `make check`, PR, merge, `make sync` |
 | Fix a question's SQL or title | The `.sql` file | Same as above |
-| Change how a metric is calculated | `METRICS.md` + the view in `db/views/`, same PR, owner approves | `make datatest`; update the golden test's expected numbers only if the definition changed on purpose. App team ships the view as a migration on the primary |
+| Change how a metric is calculated | `METRICS.md` + the view in `db/views/`, same PR, owner approves | `make datatest`; update the golden test's expected numbers only if the definition changed on purpose, recomputed by hand. New columns go at the end of the view. App team ships `db/views/` as a migration on the primary |
 | Add a new metric | `METRICS.md` first, then a view, then a query, then a golden test with hand-computed answers | Same as above |
 | Expose a new column to Metabase | The view (never a raw-table grant) | Same as above |
 | Change the chart type | `metabase/questions.yml` | Merge, `make sync` |
@@ -250,3 +262,5 @@ Midtrans settlements and Google Ads spend are not in the app database. The analy
 | Send the monthly report | Nothing | `make report MONTH=YYYY-MM`, review the suggested actions, send the PDF |
 | Change what the report says | `reports/build_exec_report.py` | Rebuild a past month and compare the PDF |
 | Test with realistic data locally | Nothing | `python scripts/load_olist.py <Olist folder>`; `--restore-dummy` to go back |
+| See a view change in the local database | Nothing | Re-apply `db/views/` ([section 6](#6-local-development)) |
+| Connect Power BI, Tableau or another tool | Nothing in the views | [`docs/bi_tools.md`](docs/bi_tools.md): its own role, then point it at the serving views |

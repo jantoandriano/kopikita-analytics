@@ -94,6 +94,6 @@ Column meanings are in [`docs/SCHEMA.md`](SCHEMA.md).
 | --- | --- |
 | Metabase | `metabase/dashboards/*.json` via `make dashboards-export` (this repo) |
 | Tableau | Save as `.twb` (XML) and commit it; `.twbx` packages data and is binary |
-| Power BI | Save as a Power BI project (`.pbip`): text files that diff well. This repo's Power BI version and its build guide: [`powerbi/`](../powerbi/README.md) |
+| Power BI | Save as a Power BI project (`.pbip`): text files that diff well. Build guide for this repo's planned Power BI version: [`powerbi/`](../powerbi/README.md) |
 | Apache Superset | `superset export-dashboards` produces YAML, close to this repo's approach |
 | Looker | LookML is code by design; it can sit on top of these views |

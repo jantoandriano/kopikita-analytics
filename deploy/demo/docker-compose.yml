@@ -1,6 +1,6 @@
 # Public portfolio demo on one small VM (2 vCPU, 4 GB): Olist data, Metabase, HTTPS.
 # Not the production design: production reads a replica of the real app database
-# (README.md, "Production setup"). Here a local Postgres plays the app database.
+# (docs/team_guide.md, "Production setup"). Here a local Postgres plays the app database.
 #
 #   docker compose up -d                      start (run from this folder, after .env)
 #   docker compose run --rm tools             load / refresh the Olist data (refresh.sh)

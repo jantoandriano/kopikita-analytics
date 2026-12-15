@@ -10,6 +10,7 @@ Read before changing SQL or metrics:
 - [docs/SCHEMA.md](docs/SCHEMA.md) — tables, views, joins, column meanings, what the data cannot answer.
 - [METRICS.md](METRICS.md) — the agreed metric definitions. A metric changes here and in its view in the same PR.
 - [HOW_IT_WORKS.md](HOW_IT_WORKS.md) — data flow, guardrails, sync and CI internals. [docs/runbook.md](docs/runbook.md) — incidents and Stage 2 signals.
+- [README.md](README.md) is the portfolio page (case study, short). Operating instructions go in [docs/team_guide.md](docs/team_guide.md).
 
 ## Commands
 

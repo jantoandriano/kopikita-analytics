@@ -5,7 +5,7 @@ an account: the Olist data in a local Postgres, Metabase, its own Postgres and d
 and Caddy for HTTPS.
 
 This is **not** the production design. Production reads a replica of the real app database
-([README.md, "Production setup"](../../README.md#production-setup-one-time)). Here a local
+([team guide, "Production setup"](../../docs/team_guide.md#production-setup-one-time)). Here a local
 Postgres plays the app database, built from the same seed, views and read-only role as CI.
 
 ```

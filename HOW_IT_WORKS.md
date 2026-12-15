@@ -1,6 +1,6 @@
 # How it works
 
-[`README.md`](README.md) says what this repo is and how to run it. This file explains what happens under the hood: how a number gets from the app database to a dashboard or report, what stops a bad query from hurting the app, and how a change to a `.sql` file reaches Metabase.
+[`README.md`](README.md) says what this repo is, and [`docs/team_guide.md`](docs/team_guide.md) how to run and deploy it. This file explains what happens under the hood: how a number gets from the app database to a dashboard or report, what stops a bad query from hurting the app, and how a change to a `.sql` file reaches Metabase.
 
 Related: [`docs/SCHEMA.md`](docs/SCHEMA.md) describes every table, view and join; [`METRICS.md`](METRICS.md) defines the metrics; [`CLAUDE.md`](CLAUDE.md) is the short version of all this for AI coding assistants.
 
@@ -33,7 +33,7 @@ Data flows one way, from the app's tables to what people read. Each part only ta
 | Saved questions | `queries/*.sql` → Metabase | Analyst (this repo) | What people see. Only read `analytics.*`. |
 | Dashboards | Metabase | Whoever builds them | Arrange saved questions. Designed in the Metabase UI, stored in Git as `metabase/dashboards/*.json`. |
 | Executive report | `reports/` → PDF | Analyst (this repo) | Monthly summary for the founders, from the same views. |
-| Other BI tools | Power BI ([`powerbi/`](powerbi/README.md)), Tableau… | Analyst (this repo) | Read the same views with their own read-only role, so they show the same numbers. See [`docs/bi_tools.md`](docs/bi_tools.md). |
+| Other BI tools | Power BI (planned, [`powerbi/`](powerbi/README.md)), Tableau… | Analyst (this repo) | Read the same views with their own read-only role, so they show the same numbers. See [`docs/bi_tools.md`](docs/bi_tools.md). |
 
 Everything is created on the **primary** and copied to the replica by Postgres replication. Nothing in this repo is ever run against the replica directly, because a replica cannot be written to.
 

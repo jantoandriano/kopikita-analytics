@@ -1,5 +1,7 @@
 # Power BI version of the KopiKita dashboards
 
+> **Status: planned.** This is the build guide. The report (`KopiKita.pbip`) is not in the repo yet.
+
 The same dashboards as Metabase, rebuilt in Power BI Desktop on the **same serving views**, through
 Power BI's own read-only role. Power BI computes nothing: every number, ratio and month-over-month
 change already exists in a view and is covered by the data tests. If Power BI and Metabase ever

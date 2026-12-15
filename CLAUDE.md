@@ -28,6 +28,7 @@ Python 3.11+, dependencies in a venv (`pip install -r requirements.txt`; the PDF
 | Push questions, then dashboards, to Metabase | `make sync` | `python metabase/sync_questions.py`, `python metabase/dashboards.py import` (needs `METABASE_URL`, `METABASE_API_KEY`) |
 | Write UI dashboard changes to Git | `make dashboards-export` | `python metabase/dashboards.py export` |
 | Load realistic data (Olist, local only) | | `python scripts/load_olist.py <folder with Olist CSVs>`; back to dummy data: `--restore-dummy` |
+| Public portfolio demo on a VM (Olist, public links, HTTPS) | | see `deploy/demo/README.md`: `docker compose up -d`, `./refresh.sh`, `./sync.sh` in `deploy/demo/` |
 | Monthly executive PDF | `make report MONTH=2026-11` | `python reports/build_exec_report.py --month 2026-11 [--dsn ...]` → `reports/out/` |
 
 Local connection strings: admin `postgresql://app:localdev@localhost:5432/kopikita`, read-only `postgresql://metabase_ro:localdev@localhost:5432/kopikita`. Inside Docker, Metabase reaches Postgres at host `app-db`. The local Metabase port is `METABASE_PORT` in `.env` (default 3000). The Docker init scripts run only on an empty volume, so after editing `db/*.sql` reset with `down -v`.

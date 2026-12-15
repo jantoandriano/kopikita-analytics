@@ -61,6 +61,8 @@ make demo        # Postgres + Metabase, first-time setup, every question and das
 
 Add `OLIST_DIR=<folder with the Olist CSVs>` for the realistic data shown above; without it, a small dummy dataset is used. Details are in [Run locally](#run-locally).
 
+To put the demo online with public dashboard links (one small VM, HTTPS, nightly data refresh), see [`deploy/demo/`](deploy/demo/README.md).
+
 ## License
 
 The code is under the [MIT License](LICENSE). The Olist data is not in this repo (download it from Kaggle) and stays under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/); the screenshots in `docs/images/` show figures derived from it and are shared under the same licence.
@@ -139,6 +141,7 @@ Some concerns span every stage. The book calls them "undercurrents":
 | `queries/` | One file per saved question, with a header saying who owns it and what it answers |
 | `metabase/` | Self-hosted Metabase (Docker) and `sync_questions.py`, which creates or updates questions from `queries/` |
 | `reports/` | `build_exec_report.py`, which builds the monthly executive PDF from the views |
+| `deploy/demo/` | Public portfolio demo on one VM: Olist data, Metabase with public links, HTTPS. Not the production design |
 | `manual_exports/` | How and when to export Midtrans and Google Ads data, with CSV templates |
 | `scripts/check_queries.py` | Runs every query against a database; used by CI |
 | `scripts/load_olist.py` | Loads the public Olist dataset (~98k real orders) into the local database for realistic testing |

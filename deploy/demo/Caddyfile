@@ -1,0 +1,16 @@
+# HTTPS for the demo. Caddy gets and renews the certificate for DEMO_DOMAIN by itself.
+{$DEMO_DOMAIN} {
+	encode zstd gzip
+
+	# Signing in (and the first-run setup, which creates the admin account) is allowed only
+	# from ADMIN_IPS. Everyone else can still open public dashboard links: those need no
+	# account and use /api/public/*. Default: no restriction (see README.md).
+	@admin_only {
+		method POST
+		path /api/setup /api/session /api/session/*
+		not remote_ip {$ADMIN_IPS}
+	}
+	respond @admin_only "Sign-in is limited to the site owner." 403
+
+	reverse_proxy metabase:3000
+}

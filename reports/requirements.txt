@@ -1,4 +1,4 @@
 # Extra packages for reports/build_exec_report.py (installed by CI's PDF step, not by make sync).
 # Exact versions; Dependabot proposes upgrades.
 matplotlib==3.11.2
-reportlab==5.1.3
+reportlab==5.2.0

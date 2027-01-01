@@ -1,8 +1,8 @@
 # Exact versions, so CI and every laptop lint and test with the same tools. Dependabot
 # (.github/dependabot.yml) proposes upgrades as pull requests, where CI checks them first.
-psycopg[binary]==3.3.10
+psycopg[binary]==3.3.11
 requests==2.34.2
-pyyaml==6.0.4
+pyyaml==6.0.5
 pytest==9.2.0
-ruff==0.17.7
-sqlfluff==4.6.0
+ruff==0.17.8
+sqlfluff==4.6.1
